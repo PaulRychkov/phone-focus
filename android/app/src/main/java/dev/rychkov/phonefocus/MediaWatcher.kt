@@ -10,6 +10,7 @@ import android.media.session.PlaybackState
 import android.os.Build
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
 import focus.Focus
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -17,7 +18,6 @@ import java.util.concurrent.Executors
 class MediaWatcher : NotificationListenerService() {
 
     private val tracked = HashMap<MediaSession.Token, Pair<MediaController, MediaController.Callback>>()
-    private val lastKey = HashMap<String, String>()
     private val writer = Executors.newSingleThreadExecutor()
     private var manager: MediaSessionManager? = null
     private val sessionsChanged = MediaSessionManager.OnActiveSessionsChangedListener { list ->
@@ -34,6 +34,11 @@ class MediaWatcher : NotificationListenerService() {
             sessions.addOnActiveSessionsChangedListener(sessionsChanged, component)
             track(sessions.getActiveSessions(component))
         }
+        SamplerService.sampleIfDue(applicationContext)
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        SamplerService.sampleIfDue(applicationContext)
     }
 
     override fun onListenerDisconnected() {
@@ -90,11 +95,14 @@ class MediaWatcher : NotificationListenerService() {
         val album = text(meta, MediaMetadata.METADATA_KEY_ALBUM, MediaMetadata.METADATA_KEY_ALBUM)
         if (title.isEmpty() && artist.isEmpty()) return
         val key = "$state|$title|$artist"
-        if (lastKey[pkg] == key) return
-        lastKey[pkg] = key
+        synchronized(lastKey) {
+            if (lastKey[pkg] == key) return
+            lastKey[pkg] = key
+        }
         val line = JSONObject()
             .put("t_ms", System.currentTimeMillis())
             .put("package", pkg)
+            .put("label", appLabel(pkg))
             .put("state", state)
             .put("title", title)
             .put("artist", artist)
@@ -105,6 +113,10 @@ class MediaWatcher : NotificationListenerService() {
         writer.execute { runCatching { Focus.recordMedia(line) } }
     }
 
+    private fun appLabel(pkg: String): String = runCatching {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+    }.getOrDefault("")
+
     private fun text(meta: MediaMetadata?, primary: String, fallback: String): String {
         if (meta == null) return ""
         val value = meta.getString(primary) ?: meta.getString(fallback)
@@ -113,6 +125,7 @@ class MediaWatcher : NotificationListenerService() {
 
     companion object {
         private const val STATE_STOPPED = "stopped"
+        private val lastKey = HashMap<String, String>()
 
         fun stateName(state: Int?): String = when (state) {
             PlaybackState.STATE_PLAYING -> "playing"

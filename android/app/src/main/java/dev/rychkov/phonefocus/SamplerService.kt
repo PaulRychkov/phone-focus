@@ -81,9 +81,26 @@ class SamplerService : Service() {
             thread { sampleNow(app) }
         }
 
+        private const val LAST_SAMPLE = "last_sample_ms"
+
+        fun sampleIfDue(context: Context) {
+            val app = context.applicationContext
+            val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("enabled", false)) return
+            val now = System.currentTimeMillis()
+            if (now - prefs.getLong(LAST_SAMPLE, 0L) < INTERVAL_MS) return
+            prefs.edit().putLong(LAST_SAMPLE, now).apply()
+            thread {
+                configure(app)
+                sampleNow(app)
+                scheduleNext(app)
+            }
+        }
+
         fun sampleNow(context: Context) {
             if (!hasAccess(context)) return
             val now = System.currentTimeMillis()
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong(LAST_SAMPLE, now).apply()
             collectStream(context, now)
             val dayStart = startOfDay(now)
             val raw = readEvents(context, dayStart, now)

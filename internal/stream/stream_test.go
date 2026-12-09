@@ -51,6 +51,10 @@ func TestParseMedia(t *testing.T) {
 	if ev.Kind != KindMedia || ev.Title != "Video" || ev.Artist != "Channel" || ev.Label != "YouTube" || ev.DurationMs != 60000 {
 		t.Fatalf("unexpected media event %+v", ev)
 	}
+	named, ok := ParseMedia(`{"t_ms":5,"package":"com.example.player","label":"Player","state":"paused","title":"Song"}`, describe)
+	if !ok || named.Label != "Player" || named.Category != "other" {
+		t.Fatalf("label from the media line must win: %+v", named)
+	}
 	if _, ok := ParseMedia(`{"t_ms":0,"package":"x","state":"playing"}`, describe); ok {
 		t.Fatal("zero time must be rejected")
 	}

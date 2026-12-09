@@ -107,6 +107,7 @@ func isAppKind(kind string) bool {
 type mediaLine struct {
 	Millis     int64  `json:"t_ms"`
 	Package    string `json:"package"`
+	Label      string `json:"label"`
 	State      string `json:"state"`
 	Title      string `json:"title"`
 	Artist     string `json:"artist"`
@@ -137,6 +138,9 @@ func ParseMedia(line string, describe Describer) (Event, bool) {
 	}
 	if describe != nil {
 		ev.Label, ev.Category = describe(m.Package)
+	}
+	if label := strings.TrimSpace(m.Label); label != "" {
+		ev.Label = label
 	}
 	return ev, true
 }
