@@ -1,9 +1,14 @@
 package focus
 
 import (
+	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -11,20 +16,23 @@ import (
 
 	"github.com/PaulRychkov/phone-focus/internal/publish"
 	"github.com/PaulRychkov/phone-focus/internal/state"
+	"github.com/PaulRychkov/phone-focus/internal/stream"
 	"github.com/PaulRychkov/phone-focus/internal/usage"
 )
 
 var (
-	mu        sync.Mutex
-	baseURL   string
-	token     string
-	deviceID  string
-	chatID    int64
-	statePath string
+	mu               sync.Mutex
+	baseURL          string
+	token            string
+	deviceID         string
+	chatID           int64
+	statePath        string
+	mediaPath        string
 	outbox           *publish.Outbox
 	current          state.State
 	summary          string
 	lastSnapshotJSON string
+	lastCollected    int
 )
 
 func parseAppInfo(raw string) map[string]usage.AppMeta {
@@ -63,6 +71,7 @@ func Configure(url, accessToken, device string, chat int64, dataDir string) erro
 	}
 	outbox = box
 	statePath = filepath.Join(dataDir, "state.json")
+	mediaPath = filepath.Join(dataDir, "media.jsonl")
 
 	loaded, err := state.Load(statePath)
 	if err != nil {
@@ -142,6 +151,94 @@ func prepare(rawEvents string, appInfoJSON string, windowSeconds int64, nowMilli
 	return snapshot, publish.NewSender(baseURL, token), outbox, nil
 }
 
+func ActivityCursor() int64 {
+	mu.Lock()
+	defer mu.Unlock()
+	return current.ActivityCursor
+}
+
+func RecordMedia(line string) error {
+	mu.Lock()
+	defer mu.Unlock()
+	if mediaPath == "" {
+		return fmt.Errorf("библиотека не настроена")
+	}
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return nil
+	}
+	f, err := os.OpenFile(mediaPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return fmt.Errorf("журнал медиа: %w", err)
+	}
+	defer f.Close()
+	_, err = f.WriteString(line + "\n")
+	return err
+}
+
+func Collect(rawEvents string, appInfoJSON string, timezone string, nowMillis int64) (int, error) {
+	mu.Lock()
+	defer mu.Unlock()
+	if outbox == nil {
+		return 0, fmt.Errorf("библиотека не настроена")
+	}
+	now := time.Now()
+	if nowMillis > 0 {
+		now = time.UnixMilli(nowMillis)
+	}
+	info := parseAppInfo(appInfoJSON)
+	describe := func(pkg string) (string, string) { return usage.Describe(info, pkg) }
+
+	events := stream.FromUsage(rawEvents, current.ActivityCursor, describe)
+	media, err := readMedia(describe)
+	if err != nil {
+		return 0, err
+	}
+	all := append(events, media...)
+	for _, batch := range stream.Batches(all, deviceID, chatID, timezone) {
+		id := uuid.NewString()
+		payload, err := publish.MarshalType(publish.TypeActivity, id, deviceID, now, batch)
+		if err != nil {
+			return 0, err
+		}
+		if err := outbox.Enqueue(current.Seq+1, id, payload); err != nil {
+			return 0, err
+		}
+		current.Seq++
+	}
+	current.ActivityCursor = stream.Latest(events, current.ActivityCursor)
+	if err := state.Save(statePath, current); err != nil {
+		return 0, err
+	}
+	if len(media) > 0 {
+		if err := os.Remove(mediaPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return 0, fmt.Errorf("очистка журнала медиа: %w", err)
+		}
+	}
+	lastCollected = len(all)
+	return len(all), nil
+}
+
+func readMedia(describe stream.Describer) ([]stream.Event, error) {
+	f, err := os.Open(mediaPath)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("журнал медиа: %w", err)
+	}
+	defer f.Close()
+	var out []stream.Event
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+	for scanner.Scan() {
+		if ev, ok := stream.ParseMedia(scanner.Text(), describe); ok {
+			out = append(out, ev)
+		}
+	}
+	return out, scanner.Err()
+}
+
 func Summary() string {
 	mu.Lock()
 	defer mu.Unlock()
@@ -172,6 +269,7 @@ func describe(s usage.Snapshot, queued int, configured bool, sendErr error) stri
 		fmt.Sprintf("Сейчас: %s", orDash(s.ForegroundApp)),
 		fmt.Sprintf("За окно: приложений %d, отвлекающих %d мин", len(s.Apps), s.DistractingSeconds/60),
 		fmt.Sprintf("Сегодня: %d ч %d мин, разблокировок %d", today/3600, (today%3600)/60, s.Today.Unlocks),
+		fmt.Sprintf("Событий в последней ленте: %d", lastCollected),
 		fmt.Sprintf("В очереди: %d", queued),
 	}
 	switch {

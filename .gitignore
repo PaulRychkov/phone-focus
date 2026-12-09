@@ -12,4 +12,4 @@ keystore.properties
 android/app/libs/*.aar
 android/app/libs/*.jar
 android/app/src/main/assets/
-state/
+/state/

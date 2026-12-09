@@ -6,6 +6,10 @@ export interface Status {
   url: string
   token: string
   chat: string
+  notificationAccess: boolean
+  collectEvents: boolean
+  collectMedia: boolean
+  eventsCursor: number
   summary: string
   pending: number
 }
@@ -40,7 +44,10 @@ interface BridgeApi {
   sampleNow(): void
   save(url: string, token: string, chat: string): void
   stop(): void
+  setOption(name: string, value: boolean): void
   openUsageAccess(): void
+  openNotificationAccess(): void
+  openAppDetails(): void
   openBattery(): void
 }
 
@@ -58,6 +65,10 @@ const fallback: Status = {
   url: '',
   token: '',
   chat: '',
+  notificationAccess: false,
+  collectEvents: true,
+  collectMedia: true,
+  eventsCursor: 0,
   summary: 'Приложение открыто вне телефона — данных нет',
   pending: 0,
 }
@@ -95,6 +106,9 @@ export const bridge = {
   save: (url: string, token: string, chat: string) => window.Bridge?.save(url, token, chat),
   stop: () => window.Bridge?.stop(),
   sampleNow: () => window.Bridge?.sampleNow(),
+  setOption: (name: 'events' | 'media', value: boolean) => window.Bridge?.setOption(name, value),
   openUsageAccess: () => window.Bridge?.openUsageAccess(),
+  openNotificationAccess: () => window.Bridge?.openNotificationAccess(),
+  openAppDetails: () => window.Bridge?.openAppDetails(),
   openBattery: () => window.Bridge?.openBattery(),
 }

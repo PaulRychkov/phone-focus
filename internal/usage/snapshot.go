@@ -149,3 +149,8 @@ func startOfDay(t time.Time, loc *time.Location) time.Time {
 func formatMillis(ms int64) string {
 	return time.UnixMilli(ms).UTC().Format(time.RFC3339)
 }
+
+func Describe(info map[string]AppMeta, pkg string) (string, string) {
+	p := Params{AppInfo: info}
+	return p.label(pkg), p.category(pkg).ID
+}

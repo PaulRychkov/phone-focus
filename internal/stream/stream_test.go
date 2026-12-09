@@ -1,0 +1,91 @@
+package stream
+
+import (
+	"strings"
+	"testing"
+)
+
+func describe(pkg string) (string, string) {
+	if pkg == "com.google.android.youtube" {
+		return "YouTube", "video"
+	}
+	return pkg, "other"
+}
+
+func TestFromUsageMapsKindsAndSkipsOldEvents(t *testing.T) {
+	raw := strings.Join([]string{
+		"1000\t1\tcom.google.android.youtube\tWatchActivity",
+		"2000\t15\tandroid",
+		"3000\t18\tandroid",
+		"4000\t2\tcom.google.android.youtube\tWatchActivity",
+		"5000\t7\tcom.google.android.youtube",
+		"6000\t16\tandroid",
+		"garbage",
+	}, "\n")
+	got := FromUsage(raw, 1000, describe)
+	kinds := []string{}
+	for _, ev := range got {
+		kinds = append(kinds, ev.Kind)
+	}
+	want := []string{KindScreenOn, KindUnlocked, KindAppPaused, KindScreenOff}
+	if strings.Join(kinds, ",") != strings.Join(want, ",") {
+		t.Fatalf("kinds = %v, want %v", kinds, want)
+	}
+	if got[0].Package != "" {
+		t.Fatalf("screen event must not carry a package, got %q", got[0].Package)
+	}
+	paused := got[2]
+	if paused.Package != "com.google.android.youtube" || paused.Label != "YouTube" || paused.Category != "video" || paused.Class != "WatchActivity" {
+		t.Fatalf("unexpected app event %+v", paused)
+	}
+	if paused.T != "1970-01-01T00:00:04.000Z" {
+		t.Fatalf("unexpected time %q", paused.T)
+	}
+}
+
+func TestParseMedia(t *testing.T) {
+	ev, ok := ParseMedia(`{"t_ms":1765260000000,"package":"com.google.android.youtube","state":"playing","title":" Video ","artist":"Channel","duration_ms":60000,"position_ms":1000}`, describe)
+	if !ok {
+		t.Fatal("media line rejected")
+	}
+	if ev.Kind != KindMedia || ev.Title != "Video" || ev.Artist != "Channel" || ev.Label != "YouTube" || ev.DurationMs != 60000 {
+		t.Fatalf("unexpected media event %+v", ev)
+	}
+	if _, ok := ParseMedia(`{"t_ms":0,"package":"x","state":"playing"}`, describe); ok {
+		t.Fatal("zero time must be rejected")
+	}
+	if _, ok := ParseMedia(`not json`, describe); ok {
+		t.Fatal("broken line must be rejected")
+	}
+}
+
+func TestBatchesSplitAndSort(t *testing.T) {
+	var events []Event
+	for i := MaxBatchEvents*2 + 10; i > 0; i-- {
+		ms := int64(i * 1000)
+		events = append(events, Event{Millis: ms, T: FormatMillis(ms), Kind: KindScreenOn})
+	}
+	batches := Batches(events, "PKX110", 42, "Asia/Qyzylorda")
+	if len(batches) != 3 {
+		t.Fatalf("batches = %d, want 3", len(batches))
+	}
+	if len(batches[0].Events) != MaxBatchEvents || len(batches[2].Events) != 10 {
+		t.Fatalf("unexpected sizes %d/%d", len(batches[0].Events), len(batches[2].Events))
+	}
+	if batches[0].Events[0].Millis != 1000 || batches[0].From != FormatMillis(1000) {
+		t.Fatalf("events are not sorted: first %d", batches[0].Events[0].Millis)
+	}
+	if batches[1].DeviceID != "PKX110" || batches[1].ChatID != 42 || batches[1].Timezone != "Asia/Qyzylorda" {
+		t.Fatalf("unexpected batch header %+v", batches[1])
+	}
+	if Batches(nil, "d", 1, "") != nil {
+		t.Fatal("no events must give no batches")
+	}
+}
+
+func TestLatestIgnoresMedia(t *testing.T) {
+	events := []Event{{Millis: 5, Kind: KindScreenOn}, {Millis: 9, Kind: KindMedia}, {Millis: 3, Kind: KindAppResumed}}
+	if got := Latest(events, 4); got != 5 {
+		t.Fatalf("latest = %d, want 5", got)
+	}
+}

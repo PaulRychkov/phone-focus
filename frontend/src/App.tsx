@@ -5,6 +5,7 @@ import {
   BatteryCharging,
   CheckCircle2,
   Clock,
+  ListChecks,
   RefreshCw,
   Send,
   Square,
@@ -150,6 +151,84 @@ function StatusRow({
   )
 }
 
+function OptionRow({
+  title,
+  hint,
+  checked,
+  onChange,
+}: {
+  title: string
+  hint: string
+  checked: boolean
+  onChange: (value: boolean) => void
+}) {
+  return (
+    <label className="flex cursor-pointer items-start gap-3 py-3">
+      <input
+        type="checkbox"
+        className="mt-1 h-5 w-5 shrink-0 accent-primary"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <span>
+        <span className="block text-ink">{title}</span>
+        <span className="block text-sm text-muted">{hint}</span>
+      </span>
+    </label>
+  )
+}
+
+function formatCursor(ms: number): string {
+  if (!ms) return 'лента ещё не отправлялась'
+  const d = new Date(ms)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `последнее событие ${pad(d.getDate())}.${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function CollectCard({ status, onChanged }: { status: Status; onChanged: () => void }) {
+  const set = (name: 'events' | 'media', value: boolean) => {
+    bridge.setOption(name, value)
+    onChanged()
+  }
+  return (
+    <Card title="Что собирать" icon={<ListChecks className="h-5 w-5" />}>
+      <div className="divide-y divide-slate-100">
+        <OptionRow
+          title="Все события телефона"
+          hint={`Каждое открытие приложения, экран, разблокировки — с точным временем. При первом запуске догружаются 7 дней. ${formatCursor(status.eventsCursor)}`}
+          checked={status.collectEvents}
+          onChange={(v) => set('events', v)}
+        />
+        <OptionRow
+          title="Что играет: YouTube и другие плееры"
+          hint="Название видео или трека, канал, начало и пауза. Нужен доступ к уведомлениям."
+          checked={status.collectMedia}
+          onChange={(v) => set('media', v)}
+        />
+        {status.collectMedia && (
+          <StatusRow
+            title="Доступ к уведомлениям"
+            ok={status.notificationAccess}
+            okText="выдан"
+            failText="без него не видно, что играет"
+            action="Выдать"
+            onFix={bridge.openNotificationAccess}
+          />
+        )}
+        {status.collectMedia && !status.notificationAccess && (
+          <p className="py-3 text-sm text-muted">
+            Если Android пишет «Ограниченная настройка»: открой{' '}
+            <button className="text-primary-dark underline" onClick={bridge.openAppDetails}>
+              сведения о приложении
+            </button>
+            , меню ⋮ → «Разрешить ограниченные настройки», затем снова «Выдать».
+          </p>
+        )}
+      </div>
+    </Card>
+  )
+}
+
 function Card({ title, icon, children }: { title: string; icon: React.ReactNode; children: React.ReactNode }) {
   return (
     <section className="rounded-card bg-surface p-5 shadow-sm ring-1 ring-slate-200">
@@ -239,6 +318,8 @@ export default function App() {
             </div>
           </div>
         </Card>
+
+        <CollectCard status={status} onChanged={refresh} />
 
         <Card title="Куда отправлять" icon={<Send className="h-5 w-5" />}>
           <div className="flex flex-col gap-3">

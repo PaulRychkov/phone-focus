@@ -7,7 +7,8 @@ import (
 
 const (
 	SourcePhone = "phone"
-	TypeUsage   = "phone.usage.snapshot"
+	TypeUsage    = "phone.usage.snapshot"
+	TypeActivity = "phone.activity.events"
 )
 
 type Envelope struct {
@@ -35,9 +36,13 @@ func NewEnvelope(id, source, eventType, subject string, occurredAt time.Time, da
 }
 
 func Marshal(id, subject string, occurredAt time.Time, payload any) ([]byte, error) {
+	return MarshalType(TypeUsage, id, subject, occurredAt, payload)
+}
+
+func MarshalType(eventType, id, subject string, occurredAt time.Time, payload any) ([]byte, error) {
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
 	}
-	return json.Marshal(NewEnvelope(id, SourcePhone, TypeUsage, subject, occurredAt, data))
+	return json.Marshal(NewEnvelope(id, SourcePhone, eventType, subject, occurredAt, data))
 }

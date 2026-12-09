@@ -1,51 +1,67 @@
-# phone-focus
+# phone-focus — Android activity logger for the activization ecosystem
 
-Приложение для Android из экосистемы productivity-ecosystem. Раз в 10 минут смотрит, какими приложениями ты пользуешься, и отправляет данные боту motivation-bot, чтобы бот помогал меньше залипать в телефоне.
+phone-focus records how the phone is actually used and ships it to the motivation-bot backend, so the bot can react to distractions and write an objective day report. It reads the system `UsageStatsManager` journal (the same source as Android Digital Wellbeing) and the active media sessions, so no vendor app or Google services are required. The core is Go compiled with `gomobile bind`, the UI is React + Vite rendered in a WebView, and Kotlin is used only where Android demands Java classes. Target device is a OnePlus 13T (ColorOS 16 / Android 16); any Android 7.0+ works.
 
-Данные берутся из встроенного в Android механизма `UsageStatsManager` — того же, на котором работает системное приложение «Цифровой комфорт». Приложение OnePlus не требуется, сервисы Google тоже.
+## Features
 
-Телефон-цель: OnePlus 13T PKX110 (ColorOS 16 / Android 16), но ставится на любой Android начиная с 7.0.
+- Full event feed: every app resume/pause/stop, screen on/off, lock/unlock, shutdown/startup with millisecond timestamps, sent as `phone.activity.events` CloudEvents.
+- Backfill: the first run sends the last 7 days still kept by Android; afterwards a persisted cursor sends only new events, so periods when the app was killed are recovered on the next run.
+- Media sessions: what is playing in YouTube or any player (title, channel/artist, play/pause/stop, duration, position) through a notification listener.
+- Usage snapshots every 10 minutes (`phone.usage.snapshot`): per-app time for the last window and for today, launches, unlocks, current app, distracting time.
+- Both collectors are switchable in the app and enabled by default.
+- Offline-safe disk outbox with ordered resend; the server de-duplicates repeated events.
+- Foreground service with exact alarms, restarts after reboot and app update.
 
-## Из чего состоит
-
-Почти всё написано на Go. На Kotlin — только то, что физически нельзя сделать иначе: Android требует, чтобы фоновая служба и приёмник загрузки были Java-классами, а обращения к системным экранам шли из Activity.
+## Structure
 
 ```
-mobile/            Go: внешний API библиотеки (Configure, Push, Summary, Pending)
-internal/usage/    Go: разбор событий, сессии, категории, расчёт снимка
-internal/publish/  Go: формат CloudEvents, отправка по HTTPS, очередь на диске
-internal/state/    Go: номер снимка и подпись прошлого замера
-frontend/          React 18 + TypeScript + Vite + Tailwind: интерфейс приложения
-android/app/       Kotlin: служба с таймером, приёмник загрузки, окно с WebView
+mobile/            Go API for Kotlin: Configure, Collect, RecordMedia, Push, Summary
+internal/stream/   Go: usage journal and media lines to activity events, batching, cursor
+internal/usage/    Go: sessions, categories, 10-minute and daily snapshot
+internal/publish/  Go: CloudEvents envelope, HTTPS sender, disk outbox
+internal/state/    Go: snapshot sequence, last signature, activity cursor
+frontend/          React 18 + TypeScript + Vite + Tailwind UI
+android/app/       Kotlin: sampler service, media watcher, boot receiver, WebView activity
+deploy/            build script and legacy relay
 ```
 
-Go собирается в библиотеку `focus.aar` через `gomobile bind`. Интерфейс собирается Vite в `android/app/src/main/assets` и показывается в WebView — так же, как Wails показывает React в pomodoro и tasks. Kotlin остаётся только там, где Android требует Java-класс: служба, приёмник загрузки и окно приложения.
+## Getting started
 
-Объём: Go — около 900 строк плюс тесты, интерфейс — около 280, Kotlin — около 290.
+Build steps and the local toolchain (JDK 21, Android SDK 36, NDK, Gradle 8.11, gomobile) are in [BUILD.md](BUILD.md). In short: `deploy/build-android.ps1` builds the UI, binds the Go core into `focus.aar`, assembles and signs the release APK.
 
-Интерфейс отдаётся WebView не по `file://`, а через перехват запросов к условному адресу `https://focus.app/` — WebView запрещает модулям JS грузиться с `file://` (проверено на эмуляторе, ошибка CORS в консоли), а перехват с правильными MIME-типами решает это без внешних библиотек.
+After installing: grant usage access, disable battery optimization, grant notification access (on Android 13+ sideloaded apps first need "Allow restricted settings" in App info), fill in server URL, token and `chat_id`, press "Save and start". On ColorOS also allow autostart and lock the app in recents.
 
-## Что делает
+## Configuration
 
-- считает время каждого приложения за последние 10 минут и за сегодня, число запусков, число разблокировок;
-- определяет, какое приложение открыто сейчас и с какого момента;
-- относит приложения к категориям и отдельно считает время в отвлекающих;
-- отправляет полный снимок как событие CloudEvents по HTTPS;
-- при недоступной сети копит события на телефоне и досылает позже, повторы не задваиваются;
-- держится в фоне службой переднего плана, поднимается после перезагрузки телефона.
+| Setting | Default | Meaning |
+|---|---|---|
+| Server URL | empty | Base URL of the bot ingest, events are queued until it is set |
+| Token | empty | Bearer token for `POST /ingest/v1/phone-usage` |
+| chat_id | empty | Telegram chat the data belongs to |
+| All phone events | on | Send the full event feed with 7-day backfill |
+| What is playing | on | Record media sessions (needs notification access) |
 
-## Формат события
+## API
 
-CloudEvents 1.0, как во всей экосистеме: `source: phone`, `type: phone.usage.snapshot`. Внутри `data`: идентификатор устройства, `chat_id`, границы окна, текущее приложение с категорией и временем начала, состояние экрана, список приложений за окно и за сегодня (время, запуски, последнее использование), суммарное время в отвлекающих, число разблокировок, признак изменения и номер снимка.
+All data goes to `POST {url}/ingest/v1/phone-usage` as CloudEvents 1.0 with `source: phone` and `subject: <device id>`.
 
-## Настройка после установки
+`phone.usage.snapshot` carries the 10-minute window and today's totals.
 
-На экране приложения: выдать доступ к истории использования, отключить экономию батареи, указать адрес сервера, токен и `chat_id`, нажать «Сохранить и включить сбор». Пока адрес пустой, замеры копятся на телефоне и уйдут, когда адрес появится — приложение ни к какой конкретной сети не привязано.
+`phone.activity.events` carries up to 500 events:
 
-На ColorOS дополнительно нужно разрешить автозапуск и закрепить приложение в списке недавних, иначе система выгрузит службу.
+```json
+{"device_id":"PKX110","chat_id":1986746872,"timezone":"Asia/Qyzylorda","from":"2026-12-09T01:00:00.000Z","to":"2026-12-09T01:20:00.000Z","events":[
+ {"t":"2026-12-09T01:00:00.000Z","kind":"app_resumed","package":"com.google.android.youtube","label":"YouTube","category":"video","class":"WatchWhileActivity"},
+ {"t":"2026-12-09T01:00:02.000Z","kind":"media","package":"com.google.android.youtube","label":"YouTube","category":"video","state":"playing","title":"Video title","artist":"Channel","duration_ms":613000}
+]}
+```
 
-## Документы
+Kinds: `app_resumed`, `app_paused`, `app_stopped`, `screen_on`, `screen_off`, `locked`, `unlocked`, `shutdown`, `startup`, `media`.
 
-- [PLAN.md](PLAN.md) — решения и этапы.
-- [BUILD.md](BUILD.md) — как собрано и как пересобрать, установка на телефон.
-- [research/](research/) — заметки исследования со ссылками на источники.
+## Tests
+
+```
+go test ./...
+```
+
+Covers event parsing, batching and cursor handling, media lines, the collect-and-queue path of the mobile API, sessions and snapshots.

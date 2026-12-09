@@ -77,6 +77,10 @@ class MainActivity : Activity() {
                 .put("url", saved.getString("url", ""))
                 .put("token", saved.getString("token", ""))
                 .put("chat", saved.getString("chat", ""))
+                .put("notificationAccess", MediaWatcher.granted(this@MainActivity))
+                .put("collectEvents", saved.getBoolean(SamplerService.OPT_EVENTS, true))
+                .put("collectMedia", saved.getBoolean(SamplerService.OPT_MEDIA, true))
+                .put("eventsCursor", runCatching { Focus.activityCursor() }.getOrDefault(0L))
                 .put("summary", Focus.summary())
                 .put("pending", Focus.pending())
                 .toString()
@@ -110,7 +114,25 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
+        fun setOption(name: String, value: Boolean) {
+            val key = when (name) {
+                "events" -> SamplerService.OPT_EVENTS
+                "media" -> SamplerService.OPT_MEDIA
+                else -> return
+            }
+            prefs().edit().putBoolean(key, value).apply()
+        }
+
+        @JavascriptInterface
         fun openUsageAccess() = open(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+
+        @JavascriptInterface
+        fun openNotificationAccess() = open(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+
+        @JavascriptInterface
+        fun openAppDetails() = open(
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.parse("package:$packageName"))
+        )
 
         @JavascriptInterface
         fun openBattery() = open(

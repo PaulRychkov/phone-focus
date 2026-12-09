@@ -20,6 +20,7 @@ import android.os.Process
 import focus.Focus
 import org.json.JSONObject
 import java.util.Calendar
+import java.util.TimeZone
 import kotlin.concurrent.thread
 
 class SamplerService : Service() {
@@ -68,6 +69,9 @@ class SamplerService : Service() {
         const val PREFS = "phone_focus"
         const val INTERVAL_MS = 10L * 60 * 1000
         const val WINDOW_MS = 10L * 60 * 1000
+        const val BACKFILL_MS = 7L * 24 * 60 * 60 * 1000
+        const val OPT_EVENTS = "collect_events"
+        const val OPT_MEDIA = "collect_media"
         const val ACTION_SAMPLE = "dev.rychkov.phonefocus.SAMPLE"
         private const val NOTIFICATION_ID = 1001
         private const val CHANNEL = "sampling"
@@ -80,10 +84,25 @@ class SamplerService : Service() {
         fun sampleNow(context: Context) {
             if (!hasAccess(context)) return
             val now = System.currentTimeMillis()
+            collectStream(context, now)
             val dayStart = startOfDay(now)
             val raw = readEvents(context, dayStart, now)
             val appInfo = appInfoJson(context, raw)
             runCatching { Focus.push(raw, appInfo, WINDOW_MS / 1000, now) }
+        }
+
+        private fun collectStream(context: Context, now: Long) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val events = prefs.getBoolean(OPT_EVENTS, true)
+            val media = prefs.getBoolean(OPT_MEDIA, true)
+            if (!events && !media) return
+            val raw = if (events) {
+                val since = maxOf(runCatching { Focus.activityCursor() }.getOrDefault(0L), now - BACKFILL_MS)
+                readEvents(context, since, now)
+            } else {
+                ""
+            }
+            runCatching { Focus.collect(raw, appInfoJson(context, raw), TimeZone.getDefault().id, now) }
         }
 
         private fun startOfDay(now: Long): Long {
@@ -105,7 +124,8 @@ class SamplerService : Service() {
                 stream.getNextEvent(event)
                 builder.append(event.timeStamp).append('\t')
                     .append(event.eventType).append('\t')
-                    .append(event.packageName ?: "").append('\n')
+                    .append(event.packageName ?: "").append('\t')
+                    .append(event.className ?: "").append('\n')
             }
             return builder.toString()
         }
