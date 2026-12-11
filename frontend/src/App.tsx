@@ -226,7 +226,7 @@ function CollectCard({ status, onChanged }: { status: Status; onChanged: () => v
         )}
         <OptionRow
           title="Сон и тренировки с браслета"
-          hint="Из Health Connect: туда их пишет Mi Fitness. Точное время сна с фазами и каждой тренировки, 7 дней назад."
+          hint="Из Health Connect: туда их пишет Mi Fitness. Точное время сна с фазами и каждой тренировки, 7 дней назад. Шаги и пульс читаются только для проверки, что браслет вообще пишет в Health Connect."
           checked={status.collectHealth}
           onChange={(v) => set('health', v)}
         />
@@ -241,7 +241,7 @@ function CollectCard({ status, onChanged }: { status: Status; onChanged: () => v
                 : status.healthState === 'update'
                   ? 'нужно установить или обновить Health Connect'
                   : !status.healthGranted
-                    ? 'нет разрешения читать сон и тренировки'
+                    ? 'нет разрешения читать данные браслета'
                     : 'нет разрешения читать в фоне'
             }
             action={status.healthState === 'available' ? 'Разрешить' : 'Установить'}

@@ -9,8 +9,10 @@ import androidx.health.connect.client.HealthConnectFeatures
 import androidx.health.connect.client.PermissionController
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ExerciseSessionRecord
+import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.SleepSessionRecord
+import androidx.health.connect.client.records.StepsRecord
 import androidx.health.connect.client.records.metadata.Metadata
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
@@ -29,10 +31,17 @@ object HealthSync {
     private const val LOOKBACK_MS = 7L * 24 * 60 * 60 * 1000
     private const val PAGE = 500
     private const val MANAGE_PERMISSIONS = "android.health.connect.action.MANAGE_HEALTH_PERMISSIONS"
+    private const val PROBE_MS = 2L * 24 * 60 * 60 * 1000
+    private const val BAND_APP = "com.xiaomi.wearable"
 
     private val sleep = HealthPermission.getReadPermission(SleepSessionRecord::class)
     private val exercise = HealthPermission.getReadPermission(ExerciseSessionRecord::class)
-    private val data = setOf(sleep, exercise)
+    private val steps = HealthPermission.getReadPermission(StepsRecord::class)
+    private val heartRate = HealthPermission.getReadPermission(HeartRateRecord::class)
+    private val data = setOf(sleep, exercise, steps, heartRate)
+
+    @Volatile
+    private var lastProbe = JSONObject()
 
     private class Line(val id: String, val version: Long, val json: String)
 
@@ -92,11 +101,11 @@ object HealthSync {
 
     fun collectAsync(context: Context) {
         val app = context.applicationContext
-        thread { runCatching { collect(app, System.currentTimeMillis()) } }
+        thread { runCatching { collect(app, System.currentTimeMillis(), true) } }
     }
 
     @Synchronized
-    fun collect(context: Context, now: Long): Int {
+    fun collect(context: Context, now: Long, withProbe: Boolean = false): Int {
         if (!enabled(context) || !available(context)) {
             report(context, emptySet(), 0, 0, 0, "")
             return 0
@@ -116,6 +125,7 @@ object HealthSync {
                 if (exercise in granted) workouts = readAll(c, ExerciseSessionRecord::class, range)
             }
         }.exceptionOrNull()
+        if (withProbe) lastProbe = probe(context, c, granted, now)
         val lines = sleeps.map { sleepLine(context, it) } + workouts.map { workoutLine(context, it) }
         var rejected = 0
         val prefs = context.getSharedPreferences(SamplerService.PREFS, Context.MODE_PRIVATE)
@@ -153,8 +163,42 @@ object HealthSync {
             .put("queued", queued)
             .put("error", error.take(300))
             .put("checked_at", Instant.now().toString())
+        val probe = lastProbe
+        for (key in probe.keys()) status.put(key, probe.get(key))
         runCatching { Focus.setHealthStatus(status.toString()) }
     }
+
+    private fun probe(context: Context, c: HealthConnectClient, granted: Set<String>, now: Long): JSONObject {
+        val range = TimeRangeFilter.between(Instant.ofEpochMilli(now - PROBE_MS), Instant.ofEpochMilli(now))
+        val origins = sortedSetOf<String>()
+        var stepRecords = -1
+        var heartRecords = -1
+        val failure = runCatching {
+            runBlocking {
+                if (steps in granted) {
+                    val found = readAll(c, StepsRecord::class, range)
+                    stepRecords = found.size
+                    found.forEach { origins += it.metadata.dataOrigin.packageName }
+                }
+                if (heartRate in granted) {
+                    val found = readAll(c, HeartRateRecord::class, range)
+                    heartRecords = found.size
+                    found.forEach { origins += it.metadata.dataOrigin.packageName }
+                }
+            }
+        }.exceptionOrNull()
+        return JSONObject()
+            .put("steps_2d", stepRecords)
+            .put("heart_rate_2d", heartRecords)
+            .put("origins", JSONArray(origins.toList()))
+            .put("band_app", bandVersion(context))
+            .put("probe_error", failure?.let { "${it.javaClass.simpleName}: ${it.message ?: ""}".take(300) } ?: "")
+            .put("probed_at", Instant.now().toString())
+    }
+
+    private fun bandVersion(context: Context): String = runCatching {
+        context.packageManager.getPackageInfo(BAND_APP, 0).versionName ?: ""
+    }.getOrDefault("")
 
     private suspend fun <T : Record> readAll(c: HealthConnectClient, type: KClass<T>, range: TimeRangeFilter): List<T> {
         val out = ArrayList<T>()
