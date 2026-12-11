@@ -74,3 +74,39 @@ func TestCollectQueuesUsageAndMediaOnce(t *testing.T) {
 		t.Fatalf("cursor lost after restart: %d", ActivityCursor())
 	}
 }
+
+func TestCollectQueuesHealthRecordsOnce(t *testing.T) {
+	dir := t.TempDir()
+	if err := Configure("", "", "PKX110", 7, dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordHealth(`{"kind":"workout","id":"w-1","start_ms":1765346400000,"end_ms":1765350600000,"modified_ms":1765351000000,"package":"com.mi.health","label":"Mi Fitness","exercise":"strength_training"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := RecordHealth(`{"kind":"workout","id":"","start_ms":1,"end_ms":2}`); err == nil {
+		t.Fatal("a record without id was accepted")
+	}
+	n, err := Collect("", `{}`, "Asia/Qyzylorda", 1765352000000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("collected %d events, want 1", n)
+	}
+	if ActivityCursor() != 0 {
+		t.Fatalf("a workout moved the usage cursor to %d", ActivityCursor())
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "outbox", "*.json"))
+	if len(files) != 1 {
+		t.Fatalf("outbox has %d files, want 1", len(files))
+	}
+	payload, _ := os.ReadFile(files[0])
+	for _, want := range []string{`"kind":"workout"`, `"record_id":"w-1"`, `"exercise":"strength_training"`, `"end":"2025-12-10T07:10:00.000Z"`, `"label":"Mi Fitness"`} {
+		if !strings.Contains(string(payload), want) {
+			t.Fatalf("payload misses %s: %s", want, payload)
+		}
+	}
+	if n, err := Collect("", `{}`, "Asia/Qyzylorda", 1765352600000); err != nil || n != 0 {
+		t.Fatalf("second collect sent %d events again (err %v)", n, err)
+	}
+}

@@ -28,6 +28,7 @@ var (
 	chatID           int64
 	statePath        string
 	mediaPath        string
+	healthPath       string
 	outbox           *publish.Outbox
 	current          state.State
 	summary          string
@@ -72,6 +73,7 @@ func Configure(url, accessToken, device string, chat int64, dataDir string) erro
 	outbox = box
 	statePath = filepath.Join(dataDir, "state.json")
 	mediaPath = filepath.Join(dataDir, "media.jsonl")
+	healthPath = filepath.Join(dataDir, "health.jsonl")
 
 	loaded, err := state.Load(statePath)
 	if err != nil {
@@ -160,16 +162,29 @@ func ActivityCursor() int64 {
 func RecordMedia(line string) error {
 	mu.Lock()
 	defer mu.Unlock()
-	if mediaPath == "" {
+	return appendLine(mediaPath, line, "журнал медиа")
+}
+
+func RecordHealth(line string) error {
+	mu.Lock()
+	defer mu.Unlock()
+	if _, ok := stream.ParseHealth(line, nil); !ok {
+		return fmt.Errorf("запись сна или тренировки не разобрана")
+	}
+	return appendLine(healthPath, line, "журнал сна и тренировок")
+}
+
+func appendLine(path, line, what string) error {
+	if path == "" {
 		return fmt.Errorf("библиотека не настроена")
 	}
 	line = strings.TrimSpace(line)
 	if line == "" {
 		return nil
 	}
-	f, err := os.OpenFile(mediaPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
-		return fmt.Errorf("журнал медиа: %w", err)
+		return fmt.Errorf("%s: %w", what, err)
 	}
 	defer f.Close()
 	_, err = f.WriteString(line + "\n")
@@ -190,11 +205,15 @@ func Collect(rawEvents string, appInfoJSON string, timezone string, nowMillis in
 	describe := func(pkg string) (string, string) { return usage.Describe(info, pkg) }
 
 	events := stream.FromUsage(rawEvents, current.ActivityCursor, describe)
-	media, err := readMedia(describe)
+	media, err := readJournal(mediaPath, "журнал медиа", func(line string) (stream.Event, bool) { return stream.ParseMedia(line, describe) })
 	if err != nil {
 		return 0, err
 	}
-	all := append(events, media...)
+	health, err := readJournal(healthPath, "журнал сна и тренировок", func(line string) (stream.Event, bool) { return stream.ParseHealth(line, describe) })
+	if err != nil {
+		return 0, err
+	}
+	all := append(append(events, media...), health...)
 	for _, batch := range stream.Batches(all, deviceID, chatID, timezone) {
 		id := uuid.NewString()
 		payload, err := publish.MarshalType(publish.TypeActivity, id, deviceID, now, batch)
@@ -215,24 +234,29 @@ func Collect(rawEvents string, appInfoJSON string, timezone string, nowMillis in
 			return 0, fmt.Errorf("очистка журнала медиа: %w", err)
 		}
 	}
+	if len(health) > 0 {
+		if err := os.Remove(healthPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return 0, fmt.Errorf("очистка журнала сна и тренировок: %w", err)
+		}
+	}
 	lastCollected = len(all)
 	return len(all), nil
 }
 
-func readMedia(describe stream.Describer) ([]stream.Event, error) {
-	f, err := os.Open(mediaPath)
+func readJournal(path, what string, parse func(string) (stream.Event, bool)) ([]stream.Event, error) {
+	f, err := os.Open(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("журнал медиа: %w", err)
+		return nil, fmt.Errorf("%s: %w", what, err)
 	}
 	defer f.Close()
 	var out []stream.Event
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
 	for scanner.Scan() {
-		if ev, ok := stream.ParseMedia(scanner.Text(), describe); ok {
+		if ev, ok := parse(scanner.Text()); ok {
 			out = append(out, ev)
 		}
 	}

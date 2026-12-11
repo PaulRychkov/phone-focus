@@ -19,6 +19,10 @@ class MainActivity : Activity() {
 
     private lateinit var web: WebView
 
+    companion object {
+        private const val REQUEST_HEALTH = 2
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         SamplerService.configure(applicationContext)
@@ -49,6 +53,20 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        HealthSync.collectAsync(applicationContext)
+        refreshPage()
+    }
+
+    @Deprecated("Activity result of the Health Connect permission screen")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_HEALTH) {
+            HealthSync.collectAsync(applicationContext)
+            refreshPage()
+        }
+    }
+
+    private fun refreshPage() {
         if (this::web.isInitialized) {
             web.evaluateJavascript("window.refresh && window.refresh()", null)
         }
@@ -69,6 +87,7 @@ class MainActivity : Activity() {
             val version = runCatching {
                 packageManager.getPackageInfo(packageName, 0).versionName
             }.getOrNull() ?: "?"
+            val healthGranted = HealthSync.granted(this@MainActivity)
             return JSONObject()
                 .put("version", version)
                 .put("usageAccess", SamplerService.hasAccess(this@MainActivity))
@@ -80,6 +99,10 @@ class MainActivity : Activity() {
                 .put("notificationAccess", MediaWatcher.granted(this@MainActivity))
                 .put("collectEvents", saved.getBoolean(SamplerService.OPT_EVENTS, true))
                 .put("collectMedia", saved.getBoolean(SamplerService.OPT_MEDIA, true))
+                .put("collectHealth", saved.getBoolean(HealthSync.OPTION, true))
+                .put("healthState", HealthSync.state(this@MainActivity))
+                .put("healthGranted", HealthSync.dataGranted(healthGranted))
+                .put("healthBackground", HealthSync.backgroundGranted(this@MainActivity, healthGranted))
                 .put("eventsCursor", runCatching { Focus.activityCursor() }.getOrDefault(0L))
                 .put("summary", Focus.summary())
                 .put("pending", Focus.pending())
@@ -118,9 +141,24 @@ class MainActivity : Activity() {
             val key = when (name) {
                 "events" -> SamplerService.OPT_EVENTS
                 "media" -> SamplerService.OPT_MEDIA
+                "health" -> HealthSync.OPTION
                 else -> return
             }
             prefs().edit().putBoolean(key, value).apply()
+        }
+
+        @JavascriptInterface
+        fun requestHealth() {
+            runOnUiThread {
+                if (HealthSync.state(this@MainActivity) == "available") {
+                    runCatching {
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(HealthSync.permissionIntent(this@MainActivity), REQUEST_HEALTH)
+                    }
+                } else {
+                    open(HealthSync.installIntent())
+                }
+            }
         }
 
         @JavascriptInterface

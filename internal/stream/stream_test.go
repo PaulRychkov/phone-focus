@@ -93,3 +93,40 @@ func TestLatestIgnoresMedia(t *testing.T) {
 		t.Fatalf("latest = %d, want 5", got)
 	}
 }
+
+func TestParseHealthSleepWithStages(t *testing.T) {
+	line := `{"kind":"sleep","id":"rec-1","start_ms":1765314000000,"end_ms":1765339200000,"modified_ms":1765340000000,"package":"com.mi.health","stages":[{"start_ms":1765314000000,"end_ms":1765320000000,"stage":"light"},{"start_ms":1765320000000,"end_ms":1765325000000,"stage":"deep"},{"start_ms":5,"end_ms":1,"stage":"rem"}]}`
+	ev, ok := ParseHealth(line, func(string) (string, string) { return "Mi Fitness", "health" })
+	if !ok {
+		t.Fatal("sleep line not parsed")
+	}
+	if ev.Kind != KindSleep || ev.RecordID != "rec-1" || ev.Label != "Mi Fitness" || ev.DurationMs != 25200000 {
+		t.Fatalf("sleep event %+v", ev)
+	}
+	if ev.T != FormatMillis(1765314000000) || ev.End != FormatMillis(1765339200000) {
+		t.Fatalf("sleep bounds %s %s", ev.T, ev.End)
+	}
+	if len(ev.Stages) != 2 || ev.Stages[1].Stage != "deep" {
+		t.Fatalf("stages %+v", ev.Stages)
+	}
+}
+
+func TestParseHealthRejectsBrokenRecords(t *testing.T) {
+	for _, line := range []string{
+		`{"kind":"steps","id":"x","start_ms":1,"end_ms":2}`,
+		`{"kind":"workout","start_ms":1,"end_ms":2}`,
+		`{"kind":"workout","id":"x","start_ms":5,"end_ms":2}`,
+		`not json`,
+	} {
+		if _, ok := ParseHealth(line, nil); ok {
+			t.Fatalf("parsed %s", line)
+		}
+	}
+}
+
+func TestLatestIgnoresHealth(t *testing.T) {
+	events := []Event{{Millis: 10, Kind: KindAppResumed}, {Millis: 99, Kind: KindSleep}, {Millis: 98, Kind: KindWorkout}}
+	if got := Latest(events, 0); got != 10 {
+		t.Fatalf("cursor %d, want 10", got)
+	}
+}

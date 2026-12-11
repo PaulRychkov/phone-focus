@@ -19,6 +19,8 @@ const (
 	KindShutdown   = "shutdown"
 	KindStartup    = "startup"
 	KindMedia      = "media"
+	KindSleep      = "sleep"
+	KindWorkout    = "workout"
 
 	MaxBatchEvents = 500
 )
@@ -36,19 +38,30 @@ var usageKinds = map[int]string{
 }
 
 type Event struct {
-	Millis     int64  `json:"-"`
-	T          string `json:"t"`
-	Kind       string `json:"kind"`
-	Package    string `json:"package,omitempty"`
-	Label      string `json:"label,omitempty"`
-	Category   string `json:"category,omitempty"`
-	Class      string `json:"class,omitempty"`
-	State      string `json:"state,omitempty"`
-	Title      string `json:"title,omitempty"`
-	Artist     string `json:"artist,omitempty"`
-	Album      string `json:"album,omitempty"`
-	DurationMs int64  `json:"duration_ms,omitempty"`
-	PositionMs int64  `json:"position_ms,omitempty"`
+	Millis     int64   `json:"-"`
+	T          string  `json:"t"`
+	Kind       string  `json:"kind"`
+	Package    string  `json:"package,omitempty"`
+	Label      string  `json:"label,omitempty"`
+	Category   string  `json:"category,omitempty"`
+	Class      string  `json:"class,omitempty"`
+	State      string  `json:"state,omitempty"`
+	Title      string  `json:"title,omitempty"`
+	Artist     string  `json:"artist,omitempty"`
+	Album      string  `json:"album,omitempty"`
+	DurationMs int64   `json:"duration_ms,omitempty"`
+	PositionMs int64   `json:"position_ms,omitempty"`
+	End        string  `json:"end,omitempty"`
+	RecordID   string  `json:"record_id,omitempty"`
+	ModifiedMs int64   `json:"modified_ms,omitempty"`
+	Exercise   string  `json:"exercise,omitempty"`
+	Stages     []Stage `json:"stages,omitempty"`
+}
+
+type Stage struct {
+	Start string `json:"start"`
+	End   string `json:"end"`
+	Stage string `json:"stage"`
 }
 
 type Batch struct {
@@ -170,9 +183,61 @@ func Batches(events []Event, deviceID string, chatID int64, timezone string) []B
 	return out
 }
 
+type healthLine struct {
+	Kind       string `json:"kind"`
+	ID         string `json:"id"`
+	StartMs    int64  `json:"start_ms"`
+	EndMs      int64  `json:"end_ms"`
+	ModifiedMs int64  `json:"modified_ms"`
+	Package    string `json:"package"`
+	Label      string `json:"label"`
+	Title      string `json:"title"`
+	Exercise   string `json:"exercise"`
+	Stages     []struct {
+		StartMs int64  `json:"start_ms"`
+		EndMs   int64  `json:"end_ms"`
+		Stage   string `json:"stage"`
+	} `json:"stages"`
+}
+
+func ParseHealth(line string, describe Describer) (Event, bool) {
+	var h healthLine
+	if err := json.Unmarshal([]byte(strings.TrimSpace(line)), &h); err != nil {
+		return Event{}, false
+	}
+	if (h.Kind != KindSleep && h.Kind != KindWorkout) || h.ID == "" || h.StartMs <= 0 || h.EndMs < h.StartMs {
+		return Event{}, false
+	}
+	ev := Event{
+		Millis:     h.StartMs,
+		T:          FormatMillis(h.StartMs),
+		Kind:       h.Kind,
+		Package:    strings.TrimSpace(h.Package),
+		Title:      strings.TrimSpace(h.Title),
+		DurationMs: h.EndMs - h.StartMs,
+		End:        FormatMillis(h.EndMs),
+		RecordID:   h.ID,
+		ModifiedMs: h.ModifiedMs,
+		Exercise:   strings.TrimSpace(h.Exercise),
+	}
+	if ev.Package != "" && describe != nil {
+		ev.Label, _ = describe(ev.Package)
+	}
+	if label := strings.TrimSpace(h.Label); label != "" {
+		ev.Label = label
+	}
+	for _, s := range h.Stages {
+		if s.EndMs < s.StartMs || s.StartMs <= 0 {
+			continue
+		}
+		ev.Stages = append(ev.Stages, Stage{Start: FormatMillis(s.StartMs), End: FormatMillis(s.EndMs), Stage: s.Stage})
+	}
+	return ev, true
+}
+
 func Latest(events []Event, current int64) int64 {
 	for _, ev := range events {
-		if ev.Kind != KindMedia && ev.Millis > current {
+		if ev.Kind != KindMedia && ev.Kind != KindSleep && ev.Kind != KindWorkout && ev.Millis > current {
 			current = ev.Millis
 		}
 	}

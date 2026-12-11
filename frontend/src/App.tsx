@@ -186,7 +186,7 @@ function formatCursor(ms: number): string {
 }
 
 function CollectCard({ status, onChanged }: { status: Status; onChanged: () => void }) {
-  const set = (name: 'events' | 'media', value: boolean) => {
+  const set = (name: 'events' | 'media' | 'health', value: boolean) => {
     bridge.setOption(name, value)
     onChanged()
   }
@@ -222,6 +222,39 @@ function CollectCard({ status, onChanged }: { status: Status; onChanged: () => v
               сведения о приложении
             </button>
             , меню ⋮ → «Разрешить ограниченные настройки», затем снова «Выдать».
+          </p>
+        )}
+        <OptionRow
+          title="Сон и тренировки с браслета"
+          hint="Из Health Connect: туда их пишет Mi Fitness. Точное время сна с фазами и каждой тренировки, 7 дней назад."
+          checked={status.collectHealth}
+          onChange={(v) => set('health', v)}
+        />
+        {status.collectHealth && (
+          <StatusRow
+            title="Health Connect"
+            ok={status.healthState === 'available' && status.healthGranted && status.healthBackground}
+            okText="чтение сна и тренировок разрешено"
+            failText={
+              status.healthState === 'unavailable'
+                ? 'на телефоне нет Health Connect'
+                : status.healthState === 'update'
+                  ? 'нужно установить или обновить Health Connect'
+                  : !status.healthGranted
+                    ? 'нет разрешения читать сон и тренировки'
+                    : 'нет разрешения читать в фоне'
+            }
+            action={status.healthState === 'available' ? 'Разрешить' : 'Установить'}
+            onFix={() => {
+              bridge.requestHealth()
+              onChanged()
+            }}
+          />
+        )}
+        {status.collectHealth && (
+          <p className="py-3 text-sm text-muted">
+            В Mi Fitness: «Профиль» → «Сторонние данные» → Health Connect → «Подключить» и разрешить запись сна и
+            тренировок.
           </p>
         )}
       </div>

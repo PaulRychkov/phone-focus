@@ -24,7 +24,7 @@ android {
 
     defaultConfig {
         applicationId = "dev.rychkov.phonefocus"
-        minSdk = 24
+        minSdk = 26
         targetSdk = 36
         versionCode = datedVersionCodeCeiling + buildNumber
         versionName = "1.0.$buildNumber"
@@ -63,4 +63,6 @@ android {
 
 dependencies {
     implementation(fileTree("libs") { include("*.aar") })
+    implementation("androidx.health.connect:connect-client:1.1.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
 }

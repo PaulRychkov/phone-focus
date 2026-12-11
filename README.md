@@ -7,6 +7,7 @@ phone-focus records how the phone is actually used and ships it to the motivatio
 - Full event feed: every app resume/pause/stop, screen on/off, lock/unlock, shutdown/startup with millisecond timestamps, sent as `phone.activity.events` CloudEvents.
 - Backfill: the first run sends the last 7 days still kept by Android; afterwards a persisted cursor sends only new events, so periods when the app was killed are recovered on the next run.
 - Media sessions: what is playing in YouTube or any player (title, channel/artist, play/pause/stop, duration, position) through a notification listener.
+- Band sleep and workouts: sleep sessions with stages and exercise sessions from Health Connect, where Mi Fitness writes the Mi Band data. The last 7 days are read on every collection; a record is sent again only when the band app changes it.
 - Usage snapshots every 10 minutes (`phone.usage.snapshot`): per-app time for the last window and for today, launches, unlocks, current app, distracting time.
 - Both collectors are switchable in the app and enabled by default.
 - Offline-safe disk outbox with ordered resend; the server de-duplicates repeated events.
@@ -21,15 +22,15 @@ internal/usage/    Go: sessions, categories, 10-minute and daily snapshot
 internal/publish/  Go: CloudEvents envelope, HTTPS sender, disk outbox
 internal/state/    Go: snapshot sequence, last signature, activity cursor
 frontend/          React 18 + TypeScript + Vite + Tailwind UI
-android/app/       Kotlin: sampler service, media watcher, boot receiver, WebView activity
-deploy/            build script and legacy relay
+android/app/       Kotlin: sampler service, media watcher, Health Connect reader, boot receiver, WebView activity
+deploy/            build script, Telegram delivery of a build, legacy relay
 ```
 
 ## Getting started
 
-Build steps and the local toolchain (JDK 21, Android SDK 36, NDK, Gradle 8.11, gomobile) are in [BUILD.md](BUILD.md). In short: `deploy/build-android.ps1` builds the UI, binds the Go core into `focus.aar`, assembles and signs the release APK.
+Build steps and the local toolchain (JDK 21, Android SDK 36, NDK, Gradle 8.11, gomobile) are in [BUILD.md](BUILD.md). In short: `deploy/build-android.ps1` builds the UI, binds the Go core into `focus.aar`, assembles and signs the release APK. `deploy/send-apk.ps1 -Apk <file>` sends a build to the owner's Telegram chat through the motivation-bot (the bot token and `BOT_CHAT_CHAT_ID` are read from the bot env file, by default `../activization_bot/vault/env/motivation-bot-vm.env`; the Bot API takes files up to 50 MB).
 
-After installing: grant usage access, disable battery optimization, grant notification access (on Android 13+ sideloaded apps first need "Allow restricted settings" in App info), fill in server URL, token and `chat_id`, press "Save and start". On ColorOS also allow autostart and lock the app in recents.
+After installing: grant usage access, disable battery optimization, grant notification access (on Android 13+ sideloaded apps first need "Allow restricted settings" in App info), fill in server URL, token and `chat_id`, press "Save and start". On ColorOS also allow autostart and lock the app in recents. For the band: in Mi Fitness open Profile → Third-party data → Health Connect and connect it, then press "Allow" on the band row of phone-focus and grant sleep, exercise and background reading. Health Connect needs Android 9 or newer (it is built into Android 14+).
 
 ## Configuration
 
@@ -40,6 +41,7 @@ After installing: grant usage access, disable battery optimization, grant notifi
 | chat_id | empty | Telegram chat the data belongs to |
 | All phone events | on | Send the full event feed with 7-day backfill |
 | What is playing | on | Record media sessions (needs notification access) |
+| Sleep and workouts | on | Read band sleep and exercise sessions from Health Connect (needs its permissions) |
 
 ## API
 
@@ -56,7 +58,16 @@ All data goes to `POST {url}/ingest/v1/phone-usage` as CloudEvents 1.0 with `sou
 ]}
 ```
 
-Kinds: `app_resumed`, `app_paused`, `app_stopped`, `screen_on`, `screen_off`, `locked`, `unlocked`, `shutdown`, `startup`, `media`.
+Kinds: `app_resumed`, `app_paused`, `app_stopped`, `screen_on`, `screen_off`, `locked`, `unlocked`, `shutdown`, `startup`, `media`, `sleep`, `workout`.
+
+Band records carry the session start in `t`, its `end`, the Health Connect `record_id` and `modified_ms`, sleep `stages` and the workout `exercise`:
+
+```json
+{"t":"2026-12-08T18:40:00.000Z","kind":"sleep","package":"com.mi.health","label":"Mi Fitness","end":"2026-12-09T01:35:00.000Z","record_id":"8c1…","modified_ms":1796700000000,"stages":[{"start":"2026-12-08T18:40:00.000Z","end":"2026-12-08T20:00:00.000Z","stage":"deep"}]}
+{"t":"2026-12-09T02:15:00.000Z","kind":"workout","package":"com.mi.health","label":"Mi Fitness","end":"2026-12-09T03:25:00.000Z","record_id":"4f0…","modified_ms":1796710000000,"exercise":"strength_training"}
+```
+
+Stages are `awake`, `awake_in_bed`, `light`, `deep`, `rem`, `sleeping`, `out_of_bed`. The server replaces a stored record when the same `record_id` arrives again.
 
 ## Tests
 
@@ -64,4 +75,4 @@ Kinds: `app_resumed`, `app_paused`, `app_stopped`, `screen_on`, `screen_off`, `l
 go test ./...
 ```
 
-Covers event parsing, batching and cursor handling, media lines, the collect-and-queue path of the mobile API, sessions and snapshots.
+Covers event parsing, batching and cursor handling, media and band lines, the collect-and-queue path of the mobile API (band records are queued once), sessions and snapshots.

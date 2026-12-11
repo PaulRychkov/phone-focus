@@ -101,6 +101,7 @@ class SamplerService : Service() {
             if (!hasAccess(context)) return
             val now = System.currentTimeMillis()
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong(LAST_SAMPLE, now).apply()
+            runCatching { HealthSync.collect(context, now) }
             collectStream(context, now)
             val dayStart = startOfDay(now)
             val raw = readEvents(context, dayStart, now)
