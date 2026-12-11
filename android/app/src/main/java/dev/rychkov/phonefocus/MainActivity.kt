@@ -61,6 +61,7 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == REQUEST_HEALTH) {
+            if (!HealthSync.complete(this)) openFirst(HealthSync.settingsIntents(this))
             HealthSync.collectAsync(applicationContext)
             refreshPage()
         }
@@ -76,6 +77,12 @@ class MainActivity : Activity() {
 
     private fun open(intent: Intent) {
         runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+
+    private fun openFirst(intents: List<Intent>) {
+        for (intent in intents) {
+            if (runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return
+        }
     }
 
     private inner class Bridge {
@@ -151,9 +158,14 @@ class MainActivity : Activity() {
         fun requestHealth() {
             runOnUiThread {
                 if (HealthSync.state(this@MainActivity) == "available") {
-                    runCatching {
-                        @Suppress("DEPRECATION")
-                        startActivityForResult(HealthSync.permissionIntent(this@MainActivity), REQUEST_HEALTH)
+                    val settings = HealthSync.settingsIntents(this@MainActivity)
+                    if (HealthSync.dataGranted(HealthSync.granted(this@MainActivity))) {
+                        openFirst(settings)
+                    } else {
+                        runCatching {
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(HealthSync.permissionIntent(this@MainActivity), REQUEST_HEALTH)
+                        }.onFailure { openFirst(settings) }
                     }
                 } else {
                     open(HealthSync.installIntent())

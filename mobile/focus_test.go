@@ -75,6 +75,44 @@ func TestCollectQueuesUsageAndMediaOnce(t *testing.T) {
 	}
 }
 
+func TestSnapshotCarriesHealthStatus(t *testing.T) {
+	dir := t.TempDir()
+	if err := Configure("", "", "PKX110", 7, dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetHealthStatus("{not json"); err == nil {
+		t.Fatal("a broken status is rejected")
+	}
+	if err := SetHealthStatus(`{"state":"available","sleep":true,"exercise":false,"background":false,"sleep_read":0}`); err != nil {
+		t.Fatal(err)
+	}
+	raw := "1000\t1\tcom.google.android.youtube\tWatch\n2000\t2\tcom.google.android.youtube\tWatch\n"
+	if err := Push(raw, "", 600, 3000); err != nil {
+		t.Fatal(err)
+	}
+	var snap struct {
+		Health struct {
+			State      string `json:"state"`
+			Sleep      bool   `json:"sleep"`
+			Background bool   `json:"background"`
+		} `json:"health"`
+	}
+	if err := json.Unmarshal([]byte(LastSnapshot()), &snap); err != nil {
+		t.Fatal(err)
+	}
+	if snap.Health.State != "available" || !snap.Health.Sleep || snap.Health.Background {
+		t.Fatalf("health status in the snapshot = %+v", snap.Health)
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "outbox", "*.json"))
+	if len(files) != 1 {
+		t.Fatalf("outbox has %d files, want 1", len(files))
+	}
+	payload, _ := os.ReadFile(files[0])
+	if !strings.Contains(string(payload), `"health":{"state":"available"`) {
+		t.Fatalf("the sent snapshot carries the health status: %s", payload)
+	}
+}
+
 func TestCollectQueuesHealthRecordsOnce(t *testing.T) {
 	dir := t.TempDir()
 	if err := Configure("", "", "PKX110", 7, dir); err != nil {

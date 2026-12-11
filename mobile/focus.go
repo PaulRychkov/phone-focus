@@ -34,6 +34,7 @@ var (
 	summary          string
 	lastSnapshotJSON string
 	lastCollected    int
+	healthStatus     string
 )
 
 func parseAppInfo(raw string) map[string]usage.AppMeta {
@@ -129,6 +130,9 @@ func prepare(rawEvents string, appInfoJSON string, windowSeconds int64, nowMilli
 	})
 
 	snapshot := result.Snapshot
+	if healthStatus != "" {
+		snapshot.Health = json.RawMessage(healthStatus)
+	}
 	current.Seq = snapshot.Seq
 	current.LastSignature = result.Signature
 	if err := state.Save(statePath, current); err != nil {
@@ -151,6 +155,17 @@ func prepare(rawEvents string, appInfoJSON string, windowSeconds int64, nowMilli
 	}
 
 	return snapshot, publish.NewSender(baseURL, token), outbox, nil
+}
+
+func SetHealthStatus(status string) error {
+	status = strings.TrimSpace(status)
+	if status != "" && !json.Valid([]byte(status)) {
+		return fmt.Errorf("состояние Health Connect не разобрано")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	healthStatus = status
+	return nil
 }
 
 func ActivityCursor() int64 {

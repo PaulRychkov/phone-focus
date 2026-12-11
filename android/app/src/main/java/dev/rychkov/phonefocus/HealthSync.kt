@@ -3,6 +3,7 @@ package dev.rychkov.phonefocus
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.HealthConnectFeatures
 import androidx.health.connect.client.PermissionController
@@ -27,6 +28,7 @@ object HealthSync {
     private const val SENT = "health_sent"
     private const val LOOKBACK_MS = 7L * 24 * 60 * 60 * 1000
     private const val PAGE = 500
+    private const val MANAGE_PERMISSIONS = "android.health.connect.action.MANAGE_HEALTH_PERMISSIONS"
 
     private val sleep = HealthPermission.getReadPermission(SleepSessionRecord::class)
     private val exercise = HealthPermission.getReadPermission(ExerciseSessionRecord::class)
@@ -71,6 +73,17 @@ object HealthSync {
     fun permissionIntent(context: Context): Intent =
         PermissionController.createRequestPermissionResultContract().createIntent(context, wanted(context))
 
+    fun settingsIntents(context: Context): List<Intent> {
+        val home = Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return listOf(home)
+        return listOf(Intent(MANAGE_PERMISSIONS).putExtra(Intent.EXTRA_PACKAGE_NAME, context.packageName), home)
+    }
+
+    fun complete(context: Context): Boolean {
+        val granted = granted(context)
+        return dataGranted(granted) && backgroundGranted(context, granted)
+    }
+
     fun installIntent(): Intent =
         Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$PROVIDER&url=healthconnect%3A%2F%2Fonboarding"))
 
@@ -84,20 +97,27 @@ object HealthSync {
 
     @Synchronized
     fun collect(context: Context, now: Long): Int {
-        if (!enabled(context) || !available(context)) return 0
+        if (!enabled(context) || !available(context)) {
+            report(context, emptySet(), 0, 0, 0, "")
+            return 0
+        }
         val granted = granted(context)
-        if (sleep !in granted && exercise !in granted) return 0
+        if (sleep !in granted && exercise !in granted) {
+            report(context, granted, 0, 0, 0, "")
+            return 0
+        }
         val c = client(context)
         val range = TimeRangeFilter.between(Instant.ofEpochMilli(now - LOOKBACK_MS), Instant.ofEpochMilli(now))
-        val lines = ArrayList<Line>()
-        runBlocking {
-            if (sleep in granted) {
-                readAll(c, SleepSessionRecord::class, range).forEach { lines += sleepLine(context, it) }
+        var sleeps = emptyList<SleepSessionRecord>()
+        var workouts = emptyList<ExerciseSessionRecord>()
+        val failure = runCatching {
+            runBlocking {
+                if (sleep in granted) sleeps = readAll(c, SleepSessionRecord::class, range)
+                if (exercise in granted) workouts = readAll(c, ExerciseSessionRecord::class, range)
             }
-            if (exercise in granted) {
-                readAll(c, ExerciseSessionRecord::class, range).forEach { lines += workoutLine(context, it) }
-            }
-        }
+        }.exceptionOrNull()
+        val lines = sleeps.map { sleepLine(context, it) } + workouts.map { workoutLine(context, it) }
+        var rejected = 0
         val prefs = context.getSharedPreferences(SamplerService.PREFS, Context.MODE_PRIVATE)
         val sent = runCatching { JSONObject(prefs.getString(SENT, "{}") ?: "{}") }.getOrDefault(JSONObject())
         val keep = JSONObject()
@@ -110,10 +130,30 @@ object HealthSync {
             if (runCatching { Focus.recordHealth(line.json) }.isSuccess) {
                 keep.put(line.id, line.version)
                 queued++
+            } else {
+                rejected++
             }
         }
         prefs.edit().putString(SENT, keep.toString()).apply()
+        val error = failure?.let { "${it.javaClass.simpleName}: ${it.message ?: ""}" }
+            ?: if (rejected > 0) "rejected $rejected records" else ""
+        report(context, granted, sleeps.size, workouts.size, queued, error)
         return queued
+    }
+
+    private fun report(context: Context, granted: Set<String>, sleepRead: Int, workoutsRead: Int, queued: Int, error: String) {
+        val status = JSONObject()
+            .put("enabled", enabled(context))
+            .put("state", state(context))
+            .put("sleep", sleep in granted)
+            .put("exercise", exercise in granted)
+            .put("background", granted.isNotEmpty() && backgroundGranted(context, granted))
+            .put("sleep_read", sleepRead)
+            .put("workouts_read", workoutsRead)
+            .put("queued", queued)
+            .put("error", error.take(300))
+            .put("checked_at", Instant.now().toString())
+        runCatching { Focus.setHealthStatus(status.toString()) }
     }
 
     private suspend fun <T : Record> readAll(c: HealthConnectClient, type: KClass<T>, range: TimeRangeFilter): List<T> {
