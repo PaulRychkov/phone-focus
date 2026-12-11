@@ -1,9 +1,10 @@
 param(
     [Parameter(Mandatory = $true)][string]$Apk,
-    [string]$EnvFile = (Join-Path $PSScriptRoot '..\..\activization_bot\vault\env\motivation-bot-vm.env'),
+    [string]$EnvFile = '',
     [string]$Version = ''
 )
 $ErrorActionPreference = 'Stop'
+if (-not $EnvFile) { $EnvFile = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) '..\..\activization_bot\vault\env\motivation-bot-vm.env' }
 
 if (-not (Test-Path -LiteralPath $Apk)) { throw "APK not found: $Apk" }
 $size = (Get-Item -LiteralPath $Apk).Length
