@@ -30,7 +30,7 @@ deploy/            build script, Telegram delivery of a build, legacy relay
 
 Build steps and the local toolchain (JDK 21, Android SDK 36, NDK, Gradle 8.11, gomobile) are in [BUILD.md](BUILD.md). In short: `deploy/build-android.ps1` builds the UI, binds the Go core into `focus.aar`, assembles and signs the release APK. `deploy/send-apk.ps1 -Apk <file>` sends a build to the owner's Telegram chat through the motivation-bot (the bot token and `BOT_CHAT_CHAT_ID` are read from the bot env file, by default `../activization_bot/vault/env/motivation-bot-vm.env`; the Bot API takes files up to 50 MB).
 
-After installing: grant usage access, disable battery optimization, grant notification access (on Android 13+ sideloaded apps first need "Allow restricted settings" in App info), fill in server URL, token and `chat_id`, press "Save and start". On ColorOS also allow autostart and lock the app in recents. For the band: in Mi Fitness open Profile → Third-party data → Health Connect and connect it, then press "Allow" on the band row of phone-focus and grant sleep, exercise and background reading. Health Connect needs Android 9 or newer (it is built into Android 14+).
+After installing: grant usage access, disable battery optimization, grant notification access (on Android 13+ sideloaded apps first need "Allow restricted settings" in App info), fill in server URL, token and `chat_id`, press "Save and start". On ColorOS also allow autostart and lock the app in recents. For the band: in Mi Fitness open Profile → Third-party data → Health Connect and connect it, then press "Allow" on the band row of phone-focus and grant sleep, exercise and background reading. When something is still missing, "Allow" opens the app's page in Health Connect, because Android ignores repeated permission requests after a denial. Health Connect needs Android 9 or newer (it is built into Android 14+).
 
 ## Configuration
 
@@ -47,7 +47,7 @@ After installing: grant usage access, disable battery optimization, grant notifi
 
 All data goes to `POST {url}/ingest/v1/phone-usage` as CloudEvents 1.0 with `source: phone` and `subject: <device id>`.
 
-`phone.usage.snapshot` carries the 10-minute window and today's totals.
+`phone.usage.snapshot` carries the 10-minute window and today's totals. Its `health` object is the Health Connect state from the last collection: `state`, the `sleep`, `exercise` and `background` permissions, `sleep_read`, `workouts_read`, `queued` and the last `error`, so the server can tell why no band data arrives.
 
 `phone.activity.events` carries up to 500 events:
 
@@ -75,4 +75,4 @@ Stages are `awake`, `awake_in_bed`, `light`, `deep`, `rem`, `sleeping`, `out_of_
 go test ./...
 ```
 
-Covers event parsing, batching and cursor handling, media and band lines, the collect-and-queue path of the mobile API (band records are queued once), sessions and snapshots.
+Covers event parsing, batching and cursor handling, media and band lines, the collect-and-queue path of the mobile API (band records are queued once), the Health Connect state in snapshots, sessions and snapshots.
