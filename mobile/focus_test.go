@@ -2,6 +2,8 @@ package focus
 
 import (
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -146,5 +148,114 @@ func TestCollectQueuesHealthRecordsOnce(t *testing.T) {
 	}
 	if n, err := Collect("", `{}`, "Asia/Qyzylorda", 1765352600000); err != nil || n != 0 {
 		t.Fatalf("second collect sent %d events again (err %v)", n, err)
+	}
+}
+
+func TestFlushAndHeartbeatReachBotAndLog(t *testing.T) {
+	var types []string
+	var beat map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var env struct {
+			Type string          `json:"type"`
+			Data json.RawMessage `json:"data"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&env)
+		types = append(types, env.Type)
+		if env.Type == "phone.app.heartbeat" {
+			_ = json.Unmarshal(env.Data, &beat)
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	if err := Configure(srv.URL, "tok", "PKX110", 7, dir); err != nil {
+		t.Fatal(err)
+	}
+	raw := "1000\t1\tcom.google.android.youtube\tWatch\n2000\t2\tcom.google.android.youtube\tWatch\n"
+	if _, err := Collect(raw, "", "Asia/Qyzylorda", 3000); err != nil {
+		t.Fatal(err)
+	}
+	if err := Push(raw, "", 600, 3000); err != nil {
+		t.Fatal(err)
+	}
+	if Pending() != 0 {
+		t.Fatalf("queue left %d", Pending())
+	}
+	if err := Heartbeat(`{"app_version":"1.0.12","trigger":"alarm","checks":[{"id":"usage","state":"ok"}]}`, 4000); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(types, ",") != "phone.activity.events,phone.usage.snapshot,phone.app.heartbeat" {
+		t.Fatalf("types %v", types)
+	}
+	if beat["app_version"] != "1.0.12" || beat["chat_id"] != float64(7) || beat["pending"] != float64(0) {
+		t.Fatalf("heartbeat %v", beat)
+	}
+	delivered, _ := beat["delivered"].(map[string]any)
+	collected, _ := beat["collected"].(map[string]any)
+	if delivered["phone.activity.events"] == nil || delivered["phone.usage.snapshot"] == nil || collected["events"] == nil {
+		t.Fatalf("delivered %v collected %v", delivered, collected)
+	}
+	var status map[string]any
+	_ = json.Unmarshal([]byte(DeliveryStatus()), &status)
+	if status["last_heartbeat_at"] != float64(4000) || status["configured"] != true {
+		t.Fatalf("status %v", status)
+	}
+	Log("warn", "perm", "потерян доступ к истории использования")
+	var entries []struct {
+		Level, Area, Msg string
+	}
+	if err := json.Unmarshal([]byte(LogTail(50, "")), &entries); err != nil {
+		t.Fatal(err)
+	}
+	joined := ""
+	for _, e := range entries {
+		joined += e.Area + ":" + e.Msg + "\n"
+	}
+	for _, want := range []string{"collect:лента: событий 2", "send:отправлено 2", "perm:потерян доступ"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("log misses %q:\n%s", want, joined)
+		}
+	}
+	if warn := LogTail(50, "warn"); strings.Contains(warn, "отправлено") {
+		t.Fatalf("warn filter kept info: %s", warn)
+	}
+	if !strings.Contains(LogText(), "потерян доступ") {
+		t.Fatal("log text misses the entry")
+	}
+}
+
+func TestRejectedPayloadIsDroppedAndLogged(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"code":"bad_event"}}`))
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+	if err := Configure(srv.URL, "", "PKX110", 7, dir); err != nil {
+		t.Fatal(err)
+	}
+	raw := "1000\t1\tcom.google.android.youtube\tWatch\n"
+	if err := Push(raw, "", 600, 3000); err == nil {
+		t.Fatal("a rejected payload must be reported")
+	}
+	if Pending() != 0 {
+		t.Fatalf("rejected payload still blocks the queue: %d", Pending())
+	}
+	if !strings.Contains(LogTail(10, "error"), "пакет удалён") {
+		t.Fatalf("no drop in the log: %s", LogTail(10, ""))
+	}
+}
+
+func TestNoChatIDKeepsQueue(t *testing.T) {
+	dir := t.TempDir()
+	if err := Configure("http://127.0.0.1:1", "", "PKX110", 0, dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := Push("1000\t1\tcom.x\tA\n", "", 600, 3000); err != nil {
+		t.Fatal(err)
+	}
+	if Pending() != 1 || !strings.Contains(Summary(), "chat_id не задан") {
+		t.Fatalf("pending %d summary %q", Pending(), Summary())
 	}
 }

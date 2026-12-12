@@ -20,6 +20,7 @@ import android.os.Process
 import focus.Focus
 import org.json.JSONObject
 import java.util.Calendar
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.TimeZone
 import kotlin.concurrent.thread
 
@@ -27,16 +28,40 @@ class SamplerService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        running = true
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         configure(applicationContext)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(NOTIFICATION_ID, notification())
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(NOTIFICATION_ID, notification())
+            }
+        } catch (e: Exception) {
+            Focus.log("error", "service", "служба не стала основной: ${e.javaClass.simpleName}: ${e.message ?: ""}")
         }
-        sampleAsync(applicationContext)
+        if (intent == null) Focus.log("warn", "service", "служба перезапущена системой после остановки")
+        cycleAsync(applicationContext, if (intent == null) "restart" else "service")
         scheduleNext(applicationContext)
+        Watchdog.ensure(applicationContext)
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        Focus.log("info", "service", "приложение убрано из недавних")
+        scheduleNext(applicationContext)
+        super.onTaskRemoved(rootIntent)
+    }
+
+    override fun onDestroy() {
+        running = false
+        val enabled = getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("enabled", false)
+        Focus.log(if (enabled) "warn" else "info", "service", if (enabled) "служба остановлена при включённом сборе" else "служба остановлена")
+        super.onDestroy()
     }
 
     private fun notification(): Notification {
@@ -73,54 +98,131 @@ class SamplerService : Service() {
         const val OPT_EVENTS = "collect_events"
         const val OPT_MEDIA = "collect_media"
         const val ACTION_SAMPLE = "dev.rychkov.phonefocus.SAMPLE"
+        const val LAST_CYCLE = "last_cycle_ms"
+        const val LAST_TRIGGER = "last_cycle_trigger"
         private const val NOTIFICATION_ID = 1001
         private const val CHANNEL = "sampling"
+        private const val LAST_SAMPLE = "last_sample_ms"
+        private const val DUE_SLACK_MS = 60L * 1000
 
-        fun sampleAsync(context: Context) {
+        /** Whether the foreground service lives in this process now. */
+        @Volatile
+        var running = false
+
+        private val busy = AtomicBoolean(false)
+
+        fun cycleAsync(context: Context, trigger: String) {
             val app = context.applicationContext
-            thread { sampleNow(app) }
+            thread { runCycle(app, trigger) }
         }
 
-        private const val LAST_SAMPLE = "last_sample_ms"
+        /** Kept for callers that only want a fresh sample: runs a full cycle. */
+        fun sampleAsync(context: Context) = cycleAsync(context, "manual")
 
-        fun sampleIfDue(context: Context) {
+        /** Runs a cycle when the last one is older than the interval (minus a minute of slack). */
+        fun sampleIfDue(context: Context, trigger: String = "notification") {
             val app = context.applicationContext
             val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             if (!prefs.getBoolean("enabled", false)) return
-            val now = System.currentTimeMillis()
-            if (now - prefs.getLong(LAST_SAMPLE, 0L) < INTERVAL_MS) return
-            prefs.edit().putLong(LAST_SAMPLE, now).apply()
+            if (System.currentTimeMillis() - prefs.getLong(LAST_SAMPLE, 0L) < INTERVAL_MS - DUE_SLACK_MS) return
             thread {
-                configure(app)
-                sampleNow(app)
+                runCycle(app, trigger)
                 scheduleNext(app)
             }
         }
 
-        fun sampleNow(context: Context) {
-            if (!hasAccess(context)) return
-            val now = System.currentTimeMillis()
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong(LAST_SAMPLE, now).apply()
-            runCatching { HealthSync.collect(context, now) }
-            collectStream(context, now)
-            val dayStart = startOfDay(now)
-            val raw = readEvents(context, dayStart, now)
-            val appInfo = appInfoJson(context, raw)
-            runCatching { Focus.push(raw, appInfo, WINDOW_MS / 1000, now) }
+        /**
+         * One collection cycle: checks the permissions (logging what changed), reads Health Connect,
+         * queues the phone events and the usage snapshot, sends the queue and then the heartbeat.
+         * Every step is written to the work log. Only one cycle runs at a time.
+         */
+        fun runCycle(context: Context, trigger: String) {
+            if (!busy.compareAndSet(false, true)) return
+            val started = System.currentTimeMillis()
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            try {
+                configure(context)
+                prefs.edit().putLong(LAST_SAMPLE, started).apply()
+                val checks = Checks.all(context)
+                val lost = Checks.noteChanges(context, checks)
+                val usage = SamplerService.hasAccess(context)
+                var health = -1
+                if (HealthSync.enabled(context)) {
+                    health = runCatching { HealthSync.collect(context, started) }.getOrElse {
+                        Focus.log("error", "health", "Health Connect не прочитан: ${it.javaClass.simpleName}: ${it.message ?: ""}")
+                        -1
+                    }
+                }
+                val events = collectStream(context, started, usage)
+                var sendError = ""
+                if (usage) {
+                    val dayStart = startOfDay(started)
+                    val raw = readEvents(context, dayStart, started)
+                    runCatching { Focus.push(raw, appInfoJson(context, raw), WINDOW_MS / 1000, started) }
+                        .onFailure { sendError = it.message ?: it.javaClass.simpleName }
+                } else {
+                    runCatching { Focus.flush() }.onFailure { sendError = it.message ?: it.javaClass.simpleName }
+                }
+                prefs.edit().putLong(LAST_CYCLE, System.currentTimeMillis()).putString(LAST_TRIGGER, trigger).apply()
+                val beat = runCatching { Focus.heartbeat(heartbeatJson(context, trigger, Checks.all(context), started).toString(), System.currentTimeMillis()) }
+                val parts = arrayListOf<String>()
+                parts += if (usage) "событий $events" else "без доступа к истории использования"
+                if (health >= 0) parts += "из Health Connect новых $health"
+                if (sendError.isNotEmpty()) parts += "отправка: $sendError"
+                if (beat.isFailure) parts += "сигнал не ушёл"
+                if (lost.isNotEmpty()) parts += "пропало: " + lost.joinToString(", ")
+                val level = if (sendError.isNotEmpty() || beat.isFailure || lost.isNotEmpty() || !usage) "warn" else "info"
+                Focus.log(level, "cycle", "замер ($trigger) за ${System.currentTimeMillis() - started} мс: " + parts.joinToString("; "))
+            } catch (t: Throwable) {
+                runCatching { Focus.log("error", "cycle", "замер ($trigger) сорвался: ${t.javaClass.simpleName}: ${t.message ?: ""}") }
+            } finally {
+                busy.set(false)
+            }
         }
 
-        private fun collectStream(context: Context, now: Long) {
+        /** Kept for older callers. */
+        fun sampleNow(context: Context) = runCycle(context.applicationContext, "manual")
+
+        fun heartbeatJson(context: Context, trigger: String, checks: List<Checks.Check>, cycleStarted: Long): JSONObject {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            val events = prefs.getBoolean(OPT_EVENTS, true)
-            val media = prefs.getBoolean(OPT_MEDIA, true)
-            if (!events && !media) return
+            val info = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull()
+            @Suppress("DEPRECATION")
+            val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info?.longVersionCode ?: 0L else info?.versionCode?.toLong() ?: 0L
+            return JSONObject()
+                .put("app_version", info?.versionName ?: "")
+                .put("version_code", code)
+                .put("trigger", trigger)
+                .put("enabled", prefs.getBoolean("enabled", false))
+                .put("service_running", running)
+                .put("android_sdk", Build.VERSION.SDK_INT)
+                .put("manufacturer", Build.MANUFACTURER ?: "")
+                .put("model", Build.MODEL ?: "")
+                .put("interval_minutes", INTERVAL_MS / 60000)
+                .put("cycle_started_at", java.time.Instant.ofEpochMilli(cycleStarted).toString())
+                .put(
+                    "options", JSONObject()
+                        .put("events", prefs.getBoolean(OPT_EVENTS, true))
+                        .put("media", prefs.getBoolean(OPT_MEDIA, true))
+                        .put("health", HealthSync.enabled(context))
+                )
+                .put("checks", Checks.json(checks))
+        }
+
+        /** Queues the phone events since the cursor plus the media and Health Connect journals. */
+        private fun collectStream(context: Context, now: Long, usage: Boolean): Long {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val events = prefs.getBoolean(OPT_EVENTS, true) && usage
             val raw = if (events) {
                 val since = maxOf(runCatching { Focus.activityCursor() }.getOrDefault(0L), now - BACKFILL_MS)
                 readEvents(context, since, now)
             } else {
                 ""
             }
-            runCatching { Focus.collect(raw, appInfoJson(context, raw), TimeZone.getDefault().id, now) }
+            return runCatching { Focus.collect(raw, appInfoJson(context, raw), TimeZone.getDefault().id, now) }
+                .getOrElse {
+                    Focus.log("error", "collect", "лента не собрана: ${it.message ?: it.javaClass.simpleName}")
+                    0L
+                }
         }
 
         private fun startOfDay(now: Long): Long {
@@ -217,12 +319,19 @@ class SamplerService : Service() {
             )
         }
 
+        /** Next cycle in [INTERVAL_MS]: an exact alarm when allowed (it also lets the receiver start the service), otherwise an inexact one. */
         fun scheduleNext(context: Context) {
             val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
             val at = System.currentTimeMillis() + INTERVAL_MS
             try {
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarmPending(context))
+                val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
+                if (exact) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarmPending(context))
+                } else {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, alarmPending(context))
+                }
             } catch (e: Exception) {
+                runCatching { Focus.log("error", "alarm", "будильник не поставлен: ${e.javaClass.simpleName}: ${e.message ?: ""}") }
             }
         }
 
@@ -230,17 +339,26 @@ class SamplerService : Service() {
             (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager).cancel(alarmPending(context))
         }
 
-        fun start(context: Context) {
+        /** Starts the foreground service; returns false (and logs why) when the system refuses. */
+        fun start(context: Context): Boolean {
             val intent = Intent(context, SamplerService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            Watchdog.ensure(context)
+            return try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+                true
+            } catch (e: Exception) {
+                runCatching { Focus.log("warn", "service", "служба не запущена: ${e.javaClass.simpleName}: ${e.message ?: ""}") }
+                false
             }
         }
 
         fun stop(context: Context) {
             cancel(context)
+            Watchdog.cancel(context)
             context.stopService(Intent(context, SamplerService::class.java))
         }
     }

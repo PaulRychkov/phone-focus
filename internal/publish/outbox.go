@@ -1,6 +1,7 @@
 package publish
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -39,7 +40,18 @@ func (o *Outbox) Size() int {
 	return len(o.files())
 }
 
-func (o *Outbox) Flush(send func([]byte) error) (int, error) {
+// Delivery is the outcome of one queued payload in Flush.
+type Delivery struct {
+	Type    string
+	Bytes   int
+	Err     error
+	Dropped bool
+}
+
+// Flush sends the queue oldest first. It stops at the first error the bot may get over (network,
+// token, 5xx) and keeps that payload; a payload the bot rejected for good is dropped and the rest
+// still go. report, when set, gets every attempt.
+func (o *Outbox) Flush(send func([]byte) error, report func(Delivery)) (int, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	sent := 0
@@ -50,13 +62,38 @@ func (o *Outbox) Flush(send func([]byte) error) (int, error) {
 			_ = os.Remove(path)
 			continue
 		}
+		d := Delivery{Type: PayloadType(payload), Bytes: len(payload)}
 		if err := send(payload); err != nil {
+			d.Err = err
+			if Permanent(err) {
+				_ = os.Remove(path)
+				d.Dropped = true
+				if report != nil {
+					report(d)
+				}
+				continue
+			}
+			if report != nil {
+				report(d)
+			}
 			return sent, err
 		}
 		_ = os.Remove(path)
 		sent++
+		if report != nil {
+			report(d)
+		}
 	}
 	return sent, nil
+}
+
+// PayloadType reads the CloudEvent type of a queued payload.
+func PayloadType(payload []byte) string {
+	var head struct {
+		Type string `json:"type"`
+	}
+	_ = json.Unmarshal(payload, &head)
+	return head.Type
 }
 
 func (o *Outbox) files() []string {

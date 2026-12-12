@@ -3,6 +3,7 @@ package state
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -19,6 +20,9 @@ func TestLoadMissingFileGivesZeroState(t *testing.T) {
 func TestSaveThenLoadRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sub", "state.json")
 	want := State{Seq: 42, LastSignature: "abc123"}
+	want.MarkDelivered("phone.usage.snapshot", 1000)
+	want.MarkCollected("sleep", 900)
+	want.MarkFailed("сервер ответил 502", 1100)
 	if err := Save(path, want); err != nil {
 		t.Fatalf("сохранение: %v", err)
 	}
@@ -26,7 +30,7 @@ func TestSaveThenLoadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("чтение: %v", err)
 	}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("состояние не пережило запись: got %+v want %+v", got, want)
 	}
 }
@@ -59,5 +63,14 @@ func TestSaveIsAtomic(t *testing.T) {
 	got, _ := Load(path)
 	if got.Seq != 2 {
 		t.Fatalf("перезапись не применилась: %+v", got)
+	}
+}
+
+func TestMarkDeliveredClearsError(t *testing.T) {
+	var s State
+	s.MarkFailed("отправка: timeout", 5)
+	s.MarkDelivered("phone.activity.events", 6)
+	if s.LastError != "" || s.LastErrorAt != 0 || s.Delivered["phone.activity.events"] != 6 {
+		t.Fatalf("%+v", s)
 	}
 }

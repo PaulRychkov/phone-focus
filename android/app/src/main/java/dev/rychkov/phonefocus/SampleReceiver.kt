@@ -14,10 +14,9 @@ class SampleReceiver : BroadcastReceiver() {
         val pending = goAsync()
         thread {
             try {
-                SamplerService.configure(app)
-                SamplerService.sampleNow(app)
                 SamplerService.scheduleNext(app)
-                runCatching { SamplerService.start(app) }
+                SamplerService.runCycle(app, "alarm")
+                if (!SamplerService.running) SamplerService.start(app)
             } finally {
                 pending.finish()
             }

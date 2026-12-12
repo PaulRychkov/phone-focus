@@ -6,9 +6,11 @@ import (
 )
 
 const (
-	SourcePhone = "phone"
+	SourcePhone  = "phone"
 	TypeUsage    = "phone.usage.snapshot"
 	TypeActivity = "phone.activity.events"
+	// TypeHeartbeat is the app's own state: version, permissions, last collection and delivery.
+	TypeHeartbeat = "phone.app.heartbeat"
 )
 
 type Envelope struct {

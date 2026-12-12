@@ -27,6 +27,7 @@ class MediaWatcher : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         SamplerService.configure(applicationContext)
+        runCatching { Focus.log("info", "media", "доступ к уведомлениям подключён") }
         val sessions = getSystemService(MediaSessionManager::class.java) ?: return
         manager = sessions
         val component = ComponentName(this, MediaWatcher::class.java)
@@ -42,6 +43,7 @@ class MediaWatcher : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
+        runCatching { Focus.log("warn", "media", "доступ к уведомлениям отключён системой, прошу переподключить") }
         release()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             requestRebind(ComponentName(this, MediaWatcher::class.java))

@@ -3,6 +3,7 @@ package dev.rychkov.phonefocus
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -14,6 +15,7 @@ import android.webkit.WebView
 import android.widget.FrameLayout
 import focus.Focus
 import org.json.JSONObject
+import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
 
@@ -21,11 +23,17 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQUEST_HEALTH = 2
+        private const val SHARE_LIMIT = 200_000
+        private const val ASKED_NOTIFICATIONS = "asked_notifications"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         SamplerService.configure(applicationContext)
+        if (prefs().getBoolean("enabled", false)) {
+            Watchdog.ensure(applicationContext)
+            if (!SamplerService.running) SamplerService.start(applicationContext)
+        }
 
         val html = assets.open("index.html").bufferedReader().use { it.readText() }
         web = WebView(this).apply {
@@ -54,6 +62,11 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         HealthSync.collectAsync(applicationContext)
+        val app = applicationContext
+        thread {
+            runCatching { Checks.noteChanges(app, Checks.all(app)) }
+            runOnUiThread { refreshPage() }
+        }
         refreshPage()
     }
 
@@ -82,6 +95,24 @@ class MainActivity : Activity() {
     private fun openFirst(intents: List<Intent>) {
         for (intent in intents) {
             if (runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return
+        }
+    }
+
+    private fun requestHealth() {
+        runOnUiThread {
+            if (HealthSync.state(this) == "available") {
+                val settings = HealthSync.settingsIntents(this)
+                if (HealthSync.dataGranted(HealthSync.granted(this))) {
+                    openFirst(settings)
+                } else {
+                    runCatching {
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(HealthSync.permissionIntent(this), REQUEST_HEALTH)
+                    }.onFailure { openFirst(settings) }
+                }
+            } else {
+                open(HealthSync.installIntent())
+            }
         }
     }
 
@@ -119,10 +150,70 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun snapshot(): String = Focus.lastSnapshot()
 
+        /** Every permission and access the app needs, with its live state. */
+        @JavascriptInterface
+        fun checks(): String = Checks.json(Checks.all(this@MainActivity)).toString()
+
+        @JavascriptInterface
+        fun delivery(): String = Focus.deliveryStatus()
+
+        @JavascriptInterface
+        fun log(limit: Int, minLevel: String): String =
+            runCatching { Focus.logTail(limit.toLong(), minLevel) }.getOrDefault("[]")
+
+        @JavascriptInterface
+        fun shareLog() {
+            val text = Focus.logText()
+            val body = if (text.length > SHARE_LIMIT) "…\n" + text.takeLast(SHARE_LIMIT) else text
+            val send = Intent(Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_SUBJECT, "Журнал Фокуса")
+                .putExtra(Intent.EXTRA_TEXT, if (body.isEmpty()) "журнал пуст" else body)
+            runOnUiThread { open(Intent.createChooser(send, "Журнал работы")) }
+        }
+
+        @JavascriptInterface
+        fun openCheck(id: String) {
+            val app = applicationContext
+            when (id) {
+                "service" -> {
+                    if (prefs().getBoolean("enabled", false)) {
+                        Focus.log("info", "service", "перезапуск сбора с экрана приложения")
+                        SamplerService.stop(app)
+                        prefs().edit().putBoolean("enabled", true).apply()
+                    } else {
+                        prefs().edit().putBoolean("enabled", true).apply()
+                        Focus.log("info", "service", "сбор включён с экрана приложения")
+                    }
+                    SamplerService.configure(app)
+                    SamplerService.scheduleNext(app)
+                    SamplerService.start(app)
+                }
+                "server" -> SamplerService.cycleAsync(app, "manual")
+                "health", "health_sleep", "health_exercise", "health_steps", "health_heart", "health_background" -> requestHealth()
+                "health_data" -> runOnUiThread {
+                    val band = packageManager.getLaunchIntentForPackage("com.xiaomi.wearable")
+                    if (band != null) open(band) else openFirst(HealthSync.settingsIntents(this@MainActivity))
+                }
+                "notifications" -> runOnUiThread {
+                    val ask = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+                        !prefs().getBoolean(ASKED_NOTIFICATIONS, false)
+                    if (ask) {
+                        prefs().edit().putBoolean(ASKED_NOTIFICATIONS, true).apply()
+                        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
+                    } else {
+                        openFirst(Checks.intents(this@MainActivity, id))
+                    }
+                }
+                else -> runOnUiThread { openFirst(Checks.intents(this@MainActivity, id)) }
+            }
+        }
+
         @JavascriptInterface
         fun sampleNow() {
             SamplerService.configure(applicationContext)
-            SamplerService.sampleAsync(applicationContext)
+            SamplerService.cycleAsync(applicationContext, "manual")
         }
 
         @JavascriptInterface
@@ -134,13 +225,24 @@ class MainActivity : Activity() {
                 .putBoolean("enabled", true)
                 .apply()
             SamplerService.configure(applicationContext)
+            SamplerService.scheduleNext(applicationContext)
             SamplerService.start(applicationContext)
         }
 
         @JavascriptInterface
         fun stop() {
             prefs().edit().putBoolean("enabled", false).apply()
+            Focus.log("info", "service", "сбор выключен с экрана приложения")
             SamplerService.stop(applicationContext)
+            val app = applicationContext
+            thread {
+                runCatching {
+                    Focus.heartbeat(
+                        SamplerService.heartbeatJson(app, "stopped", Checks.all(app), System.currentTimeMillis()).toString(),
+                        System.currentTimeMillis(),
+                    )
+                }
+            }
         }
 
         @JavascriptInterface
@@ -155,23 +257,7 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun requestHealth() {
-            runOnUiThread {
-                if (HealthSync.state(this@MainActivity) == "available") {
-                    val settings = HealthSync.settingsIntents(this@MainActivity)
-                    if (HealthSync.dataGranted(HealthSync.granted(this@MainActivity))) {
-                        openFirst(settings)
-                    } else {
-                        runCatching {
-                            @Suppress("DEPRECATION")
-                            startActivityForResult(HealthSync.permissionIntent(this@MainActivity), REQUEST_HEALTH)
-                        }.onFailure { openFirst(settings) }
-                    }
-                } else {
-                    open(HealthSync.installIntent())
-                }
-            }
-        }
+        fun requestHealth() = this@MainActivity.requestHealth()
 
         @JavascriptInterface
         fun openUsageAccess() = open(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))

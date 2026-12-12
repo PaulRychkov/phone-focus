@@ -1,23 +1,37 @@
 import { useEffect, useState } from 'react'
 import {
   Activity,
+  AlertTriangle,
   BarChart3,
   BatteryCharging,
   CheckCircle2,
   Clock,
+  FileText,
+  HelpCircle,
   ListChecks,
+  Radio,
   RefreshCw,
   Send,
+  Share2,
+  ShieldCheck,
   Square,
   XCircle,
   Zap,
 } from 'lucide-react'
 import {
   bridge,
+  formatAgo,
+  formatClock,
   formatDuration,
+  readChecks,
+  readDelivery,
+  readLog,
   readSnapshot,
   readStatus,
   type AppUsage,
+  type Check,
+  type Delivery,
+  type LogEntry,
   type Snapshot,
   type Status,
 } from './bridge'
@@ -111,46 +125,6 @@ function StatsCard({ snapshot }: { snapshot: Snapshot | null }) {
   )
 }
 
-function StatusRow({
-  title,
-  ok,
-  okText,
-  failText,
-  action,
-  onFix,
-}: {
-  title: string
-  ok: boolean
-  okText: string
-  failText: string
-  action: string
-  onFix: () => void
-}) {
-  return (
-    <div className="flex items-center justify-between gap-4 py-3">
-      <div className="flex items-start gap-3">
-        {ok ? (
-          <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-success" />
-        ) : (
-          <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-danger" />
-        )}
-        <div>
-          <div className="text-ink">{title}</div>
-          <div className={ok ? 'text-sm text-muted' : 'text-sm text-danger'}>{ok ? okText : failText}</div>
-        </div>
-      </div>
-      {!ok && (
-        <button
-          onClick={onFix}
-          className="shrink-0 rounded-card border border-primary px-3 py-1.5 text-sm text-primary-dark transition hover:bg-primary-light/10"
-        >
-          {action}
-        </button>
-      )}
-    </div>
-  )
-}
-
 function OptionRow({
   title,
   hint,
@@ -205,16 +179,6 @@ function CollectCard({ status, onChanged }: { status: Status; onChanged: () => v
           checked={status.collectMedia}
           onChange={(v) => set('media', v)}
         />
-        {status.collectMedia && (
-          <StatusRow
-            title="Доступ к уведомлениям"
-            ok={status.notificationAccess}
-            okText="выдан"
-            failText="без него не видно, что играет"
-            action="Выдать"
-            onFix={bridge.openNotificationAccess}
-          />
-        )}
         {status.collectMedia && !status.notificationAccess && (
           <p className="py-3 text-sm text-muted">
             Если Android пишет «Ограниченная настройка»: открой{' '}
@@ -231,33 +195,187 @@ function CollectCard({ status, onChanged }: { status: Status; onChanged: () => v
           onChange={(v) => set('health', v)}
         />
         {status.collectHealth && (
-          <StatusRow
-            title="Health Connect"
-            ok={status.healthState === 'available' && status.healthGranted && status.healthBackground}
-            okText="чтение сна и тренировок разрешено"
-            failText={
-              status.healthState === 'unavailable'
-                ? 'на телефоне нет Health Connect'
-                : status.healthState === 'update'
-                  ? 'нужно установить или обновить Health Connect'
-                  : !status.healthGranted
-                    ? 'нет разрешения читать данные браслета'
-                    : 'нет разрешения читать в фоне'
-            }
-            action={status.healthState === 'available' ? 'Разрешить' : 'Установить'}
-            onFix={() => {
-              bridge.requestHealth()
-              onChanged()
-            }}
-          />
-        )}
-        {status.collectHealth && (
           <p className="py-3 text-sm text-muted">
             В Mi Fitness: «Профиль» → «Сторонние данные» → Health Connect → «Подключить» и разрешить запись сна и
             тренировок.
           </p>
         )}
       </div>
+    </Card>
+  )
+}
+
+function CheckIcon({ state }: { state: Check['state'] }) {
+  if (state === 'ok') return <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-success" />
+  if (state === 'missing') return <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-danger" />
+  if (state === 'warn') return <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
+  return <HelpCircle className="mt-0.5 h-5 w-5 shrink-0 text-muted" />
+}
+
+function ChecksCard({ checks, onChanged }: { checks: Check[]; onChanged: () => void }) {
+  const problems = checks.filter((c) => c.state === 'missing' || c.state === 'warn').length
+  return (
+    <Card title="Разрешения и доступы" icon={<ShieldCheck className="h-5 w-5" />}>
+      <p className="mb-1 text-sm text-muted">
+        {checks.length === 0
+          ? 'Проверка доступна только на телефоне.'
+          : problems === 0
+            ? 'Всё выдано. Список перепроверяется при каждом открытии приложения и каждом замере.'
+            : `Нужно поправить: ${problems}. Список перепроверяется при каждом открытии приложения и каждом замере.`}
+      </p>
+      <div className="divide-y divide-slate-100">
+        {checks.map((c) => (
+          <div key={c.id} className="flex items-center justify-between gap-4 py-3">
+            <div className="flex items-start gap-3">
+              <CheckIcon state={c.state} />
+              <div>
+                <div className="text-ink">
+                  {c.title}
+                  {c.required && c.state !== 'ok' && <span className="ml-1 text-xs text-danger">обязательно</span>}
+                </div>
+                <div
+                  className={
+                    c.state === 'missing' ? 'text-sm text-danger' : c.state === 'warn' ? 'text-sm text-amber-600' : 'text-sm text-muted'
+                  }
+                >
+                  {c.detail}
+                </div>
+              </div>
+            </div>
+            {c.action && c.state !== 'ok' && (
+              <button
+                onClick={() => {
+                  bridge.openCheck(c.id)
+                  window.setTimeout(onChanged, 1500)
+                }}
+                className="shrink-0 rounded-card border border-primary px-3 py-1.5 text-sm text-primary-dark transition hover:bg-primary-light/10"
+              >
+                {c.action}
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+    </Card>
+  )
+}
+
+const DELIVERY_NAMES: Record<string, string> = {
+  'phone.usage.snapshot': 'Замеры экрана',
+  'phone.activity.events': 'Лента событий',
+  'phone.app.heartbeat': 'Сигнал «приложение работает»',
+}
+
+const COLLECT_NAMES: Record<string, string> = {
+  usage: 'Экран и приложения',
+  events: 'События телефона',
+  media: 'Что играет',
+  sleep: 'Сон',
+  workout: 'Тренировки',
+}
+
+function DeliveryCard({ delivery }: { delivery: Delivery | null }) {
+  if (!delivery) return null
+  const sent = Object.entries(delivery.delivered)
+  const got = Object.entries(delivery.collected)
+  return (
+    <Card title="Связь с ботом" icon={<Radio className="h-5 w-5" />}>
+      <div className="flex flex-col gap-3 text-sm">
+        {!delivery.configured && (
+          <p className="text-danger">Адрес бота или chat_id не задан — данные копятся на телефоне.</p>
+        )}
+        {delivery.last_error && (
+          <p className="text-danger">
+            Последняя ошибка ({formatAgo(delivery.last_error_at)}): {delivery.last_error}
+          </p>
+        )}
+        <div className="flex justify-between">
+          <span className="text-muted">Сигнал боту</span>
+          <span className={delivery.last_heartbeat_error ? 'text-danger' : 'text-ink'}>
+            {delivery.last_heartbeat_error ? `ошибка: ${delivery.last_heartbeat_error}` : formatAgo(delivery.last_heartbeat_at)}
+          </span>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-muted">В очереди</span>
+          <span className="text-ink">{delivery.pending}</span>
+        </div>
+        <div className="border-t border-slate-100 pt-3">
+          <div className="mb-1.5 font-medium text-ink">Последняя доставка</div>
+          {sent.length === 0 ? (
+            <p className="text-muted">Ещё ничего не дошло до бота.</p>
+          ) : (
+            sent.map(([type, ms]) => (
+              <div key={type} className="flex justify-between">
+                <span className="text-muted">{DELIVERY_NAMES[type] ?? type}</span>
+                <span className="text-ink">{formatAgo(ms)}</span>
+              </div>
+            ))
+          )}
+        </div>
+        <div className="border-t border-slate-100 pt-3">
+          <div className="mb-1.5 font-medium text-ink">Последний сбор</div>
+          {got.length === 0 ? (
+            <p className="text-muted">Сбор ещё не запускался.</p>
+          ) : (
+            got.map(([kind, ms]) => (
+              <div key={kind} className="flex justify-between">
+                <span className="text-muted">{COLLECT_NAMES[kind] ?? kind}</span>
+                <span className="text-ink">{formatAgo(ms)}</span>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </Card>
+  )
+}
+
+function LogCard({ tick }: { tick: number }) {
+  const [onlyProblems, setOnlyProblems] = useState(false)
+  const [limit, setLimit] = useState(50)
+  const [entries, setEntries] = useState<LogEntry[]>([])
+  useEffect(() => {
+    setEntries(readLog(limit, onlyProblems ? 'warn' : 'info').reverse())
+  }, [tick, limit, onlyProblems])
+  const color = (level: LogEntry['level']) =>
+    level === 'error' ? 'text-danger' : level === 'warn' ? 'text-amber-600' : 'text-ink'
+  return (
+    <Card title="Журнал работы" icon={<FileText className="h-5 w-5" />}>
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <label className="flex items-center gap-2 text-sm text-muted">
+          <input
+            type="checkbox"
+            className="h-4 w-4 accent-primary"
+            checked={onlyProblems}
+            onChange={(e) => setOnlyProblems(e.target.checked)}
+          />
+          только проблемы
+        </label>
+        <button
+          onClick={bridge.shareLog}
+          className="flex items-center gap-1.5 rounded-card border border-slate-300 px-3 py-1.5 text-sm text-muted transition hover:border-primary hover:text-primary-dark"
+        >
+          <Share2 className="h-4 w-4" />
+          Отправить журнал
+        </button>
+      </div>
+      {entries.length === 0 ? (
+        <p className="text-sm text-muted">Записей пока нет.</p>
+      ) : (
+        <div className="flex flex-col gap-2">
+          {entries.map((e, i) => (
+            <div key={`${e.t}-${i}`} className="text-sm leading-snug">
+              <span className="text-muted">{formatClock(e.t)} · {e.area}</span>
+              <div className={`whitespace-pre-wrap break-words ${color(e.level)}`}>{e.msg}</div>
+            </div>
+          ))}
+          {entries.length >= limit && (
+            <button className="mt-1 text-sm text-primary-dark underline" onClick={() => setLimit(limit + 100)}>
+              Показать ещё
+            </button>
+          )}
+        </div>
+      )}
     </Card>
   )
 }
@@ -282,11 +400,17 @@ export default function App() {
   const [chat, setChat] = useState('')
   const [saved, setSaved] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [checks, setChecks] = useState<Check[]>(readChecks)
+  const [delivery, setDelivery] = useState<Delivery | null>(readDelivery)
+  const [tick, setTick] = useState(0)
 
   const refresh = () => {
     const next = readStatus()
     setStatus(next)
     setSnapshot(readSnapshot())
+    setChecks(readChecks())
+    setDelivery(readDelivery())
+    setTick((t) => t + 1)
     return next
   }
 
@@ -315,22 +439,6 @@ export default function App() {
 
         <Card title="Состояние" icon={<Activity className="h-5 w-5" />}>
           <div className="divide-y divide-slate-100">
-            <StatusRow
-              title="Доступ к истории использования"
-              ok={status.usageAccess}
-              okText="выдан"
-              failText="без него замеры невозможны"
-              action="Выдать"
-              onFix={bridge.openUsageAccess}
-            />
-            <StatusRow
-              title="Экономия батареи"
-              ok={status.batteryFree}
-              okText="отключена"
-              failText="система будет выгружать сбор"
-              action="Отключить"
-              onFix={bridge.openBattery}
-            />
             <div className="flex items-center justify-between py-3">
               <div className="flex items-center gap-3">
                 <BatteryCharging className={`h-5 w-5 ${status.enabled ? 'text-success' : 'text-muted'}`} />
@@ -351,6 +459,8 @@ export default function App() {
             </div>
           </div>
         </Card>
+
+        <ChecksCard checks={checks} onChanged={refresh} />
 
         <CollectCard status={status} onChanged={refresh} />
 
@@ -410,6 +520,8 @@ export default function App() {
           </div>
         </Card>
 
+        <DeliveryCard delivery={delivery} />
+
         <StatsCard snapshot={snapshot} />
 
         <Card title="Последний замер" icon={<Clock className="h-5 w-5" />}>
@@ -449,8 +561,11 @@ export default function App() {
             <li>Батарея — «Не оптимизировать», отключить глубокую оптимизацию и оптимизацию в режиме сна.</li>
             <li>Закрепить приложение в списке недавних.</li>
             <li>На OnePlus настройка батареи иногда возвращается сама — проверяйте её здесь.</li>
+            <li>Не нажимать «Остановить» в сведениях о приложении: после этого Android не будит его до ручного запуска.</li>
           </ol>
         </Card>
+
+        <LogCard tick={tick} />
       </div>
     </div>
   )

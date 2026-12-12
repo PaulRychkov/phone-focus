@@ -2,7 +2,9 @@ package publish
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -54,7 +56,37 @@ func (s *Sender) Send(payload []byte) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return fmt.Errorf("сервер ответил %s", resp.Status)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
+		return &HTTPError{Status: resp.StatusCode, Text: resp.Status, Body: strings.TrimSpace(string(body))}
 	}
 	return nil
+}
+
+// HTTPError is a non-2xx answer of the bot.
+type HTTPError struct {
+	Status int
+	Text   string
+	Body   string
+}
+
+func (e *HTTPError) Error() string {
+	if e.Body != "" {
+		return fmt.Sprintf("сервер ответил %s: %s", e.Text, e.Body)
+	}
+	return "сервер ответил " + e.Text
+}
+
+// Permanent tells whether resending the same payload can never succeed: the bot rejected the
+// payload itself (bad event, too large), not the token or its own state. Such a payload is dropped
+// so it does not block everything queued after it.
+func Permanent(err error) bool {
+	var h *HTTPError
+	if !errors.As(err, &h) {
+		return false
+	}
+	switch h.Status {
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+		return true
+	}
+	return false
 }

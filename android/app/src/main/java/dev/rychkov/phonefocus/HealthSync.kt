@@ -43,6 +43,10 @@ object HealthSync {
     @Volatile
     private var lastProbe = JSONObject()
 
+    @Volatile
+    private var lastProbeMs = 0L
+    private const val PROBE_EVERY_MS = 6L * 60 * 60 * 1000
+
     private class Line(val id: String, val version: Long, val json: String)
 
     fun state(context: Context): String = when (HealthConnectClient.getSdkStatus(context)) {
@@ -93,6 +97,58 @@ object HealthSync {
         return dataGranted(granted) && backgroundGranted(context, granted)
     }
 
+    /** Live state of Health Connect and of every permission the app reads with, for [Checks]. */
+    fun checks(context: Context): List<Checks.Check> {
+        val st = state(context)
+        if (st != "available") {
+            return listOf(
+                Checks.Check(
+                    "health", "Health Connect", Checks.MISSING,
+                    if (st == "update") "нужно установить или обновить Health Connect" else "на телефоне нет Health Connect",
+                    "Установить", true,
+                )
+            )
+        }
+        val granted = granted(context)
+        fun perm(id: String, title: String, permission: String, required: Boolean, why: String) = Checks.Check(
+            id, title,
+            when {
+                permission in granted -> Checks.OK
+                required -> Checks.MISSING
+                else -> Checks.WARN
+            },
+            if (permission in granted) "разрешено" else "нет разрешения: $why",
+            "Разрешить", required,
+        )
+        val out = arrayListOf(
+            Checks.Check("health", "Health Connect", Checks.OK, "установлен", "", true),
+            perm("health_sleep", "Health Connect: сон", sleep, true, "сна в отчёте не будет"),
+            perm("health_exercise", "Health Connect: тренировки", exercise, true, "тренировок в отчёте не будет"),
+            perm("health_steps", "Health Connect: шаги", steps, false, "не проверить, пишет ли браслет"),
+            perm("health_heart", "Health Connect: пульс", heartRate, false, "не проверить, пишет ли браслет"),
+        )
+        out += if (backgroundSupported(context)) {
+            perm(
+                "health_background", "Health Connect: чтение в фоне",
+                HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND, true,
+                "сон и тренировки читаются только при открытом приложении",
+            )
+        } else {
+            Checks.Check("health_background", "Health Connect: чтение в фоне", Checks.OK, "не требуется на этой версии", "", true)
+        }
+        val probe = lastProbe
+        val steps2d = probe.optInt("steps_2d", -1)
+        val heart2d = probe.optInt("heart_rate_2d", -1)
+        if (steps2d == 0 && heart2d <= 0 || heart2d == 0 && steps2d <= 0) {
+            out += Checks.Check(
+                "health_data", "Данные браслета", Checks.WARN,
+                "за 2 дня в Health Connect нет ни шагов, ни пульса — Mi Fitness не пишет туда: «Профиль» → «Сторонние данные» → Health Connect",
+                "Открыть", false,
+            )
+        }
+        return out
+    }
+
     fun installIntent(): Intent =
         Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$PROVIDER&url=healthconnect%3A%2F%2Fonboarding"))
 
@@ -125,7 +181,10 @@ object HealthSync {
                 if (exercise in granted) workouts = readAll(c, ExerciseSessionRecord::class, range)
             }
         }.exceptionOrNull()
-        if (withProbe) lastProbe = probe(context, c, granted, now)
+        if (withProbe || now - lastProbeMs > PROBE_EVERY_MS) {
+            lastProbe = probe(context, c, granted, now)
+            lastProbeMs = now
+        }
         val lines = sleeps.map { sleepLine(context, it) } + workouts.map { workoutLine(context, it) }
         var rejected = 0
         val prefs = context.getSharedPreferences(SamplerService.PREFS, Context.MODE_PRIVATE)
@@ -148,6 +207,16 @@ object HealthSync {
         val error = failure?.let { "${it.javaClass.simpleName}: ${it.message ?: ""}" }
             ?: if (rejected > 0) "rejected $rejected records" else ""
         report(context, granted, sleeps.size, workouts.size, queued, error)
+        when {
+            error.isNotEmpty() -> Focus.log(
+                "error", "health",
+                "Health Connect: прочитано снов ${sleeps.size}, тренировок ${workouts.size}, новых $queued; ошибка: $error",
+            )
+            queued > 0 -> Focus.log(
+                "info", "health",
+                "Health Connect: прочитано снов ${sleeps.size}, тренировок ${workouts.size}, новых $queued",
+            )
+        }
         return queued
     }
 

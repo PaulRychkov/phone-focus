@@ -42,7 +42,41 @@ export interface Snapshot {
   }
 }
 
+export type CheckState = 'ok' | 'missing' | 'warn' | 'unknown'
+
+export interface Check {
+  id: string
+  title: string
+  state: CheckState
+  detail: string
+  action: string
+  required: boolean
+}
+
+export interface Delivery {
+  configured: boolean
+  delivered: Record<string, number>
+  collected: Record<string, number>
+  pending: number
+  last_error?: string
+  last_error_at?: number
+  last_heartbeat_at?: number
+  last_heartbeat_error?: string
+}
+
+export interface LogEntry {
+  t: string
+  level: 'info' | 'warn' | 'error'
+  area: string
+  msg: string
+}
+
 interface BridgeApi {
+  checks(): string
+  delivery(): string
+  log(limit: number, minLevel: string): string
+  shareLog(): void
+  openCheck(id: string): void
   status(): string
   snapshot(): string
   sampleNow(): void
@@ -102,6 +136,51 @@ export function readSnapshot(): Snapshot | null {
   }
 }
 
+function parse<T>(read: () => string, empty: T): T {
+  try {
+    const raw = read()
+    return raw ? (JSON.parse(raw) as T) : empty
+  } catch {
+    return empty
+  }
+}
+
+export function readChecks(): Check[] {
+  const b = window.Bridge
+  if (!b) return []
+  return parse<Check[]>(() => b.checks(), [])
+}
+
+export function readDelivery(): Delivery | null {
+  const b = window.Bridge
+  if (!b) return null
+  return parse<Delivery | null>(() => b.delivery(), null)
+}
+
+export function readLog(limit: number, minLevel: string): LogEntry[] {
+  const b = window.Bridge
+  if (!b) return []
+  return parse<LogEntry[]>(() => b.log(limit, minLevel), [])
+}
+
+export function formatAgo(ms?: number): string {
+  if (!ms) return 'ни разу'
+  const diff = Math.max(0, Date.now() - ms)
+  const min = Math.round(diff / 60000)
+  if (min < 1) return 'только что'
+  if (min < 60) return `${min} мин назад`
+  const h = Math.floor(min / 60)
+  if (h < 24) return `${h} ч ${min % 60} мин назад`
+  return `${Math.floor(h / 24)} дн назад`
+}
+
+export function formatClock(value: string | number): string {
+  const d = new Date(value)
+  if (Number.isNaN(d.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(d.getDate())}.${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
 export function formatDuration(seconds: number): string {
   const total = Math.max(0, Math.round(seconds))
   const h = Math.floor(total / 3600)
@@ -121,4 +200,6 @@ export const bridge = {
   requestHealth: () => window.Bridge?.requestHealth(),
   openAppDetails: () => window.Bridge?.openAppDetails(),
   openBattery: () => window.Bridge?.openBattery(),
+  openCheck: (id: string) => window.Bridge?.openCheck(id),
+  shareLog: () => window.Bridge?.shareLog(),
 }

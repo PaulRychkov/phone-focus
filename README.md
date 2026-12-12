@@ -11,7 +11,10 @@ phone-focus records how the phone is actually used and ships it to the motivatio
 - Usage snapshots every 10 minutes (`phone.usage.snapshot`): per-app time for the last window and for today, launches, unlocks, current app, distracting time.
 - Both collectors are switchable in the app and enabled by default.
 - Offline-safe disk outbox with ordered resend; the server de-duplicates repeated events.
-- Foreground service with exact alarms, restarts after reboot and app update.
+- Foreground service with exact alarms, restarts after reboot and app update, plus a 15-minute JobScheduler watchdog that reruns a missed collection and restarts the service.
+- Permissions screen: every permission and setting the app depends on, with its live state and a button that opens the right settings page. The list is rechecked on every app open and every collection; a lost permission is written to the work log and reported to the bot.
+- Work log (`worklog.jsonl`, rotated at 512 KB into one `.1` file): each collection run, what was read and sent, HTTP errors, rejected payloads, permission changes, service restarts. Viewable in the app with an "only problems" filter and exportable through the share sheet.
+- Heartbeat (`phone.app.heartbeat`) after every collection: app version, trigger, service state, all permission checks, last collection and last delivery per data type, queue size and last error. The bot uses it to warn when the app goes silent or loses a permission.
 
 ## Structure
 
@@ -20,9 +23,10 @@ mobile/            Go API for Kotlin: Configure, Collect, RecordMedia, Push, Sum
 internal/stream/   Go: usage journal and media lines to activity events, batching, cursor
 internal/usage/    Go: sessions, categories, 10-minute and daily snapshot
 internal/publish/  Go: CloudEvents envelope, HTTPS sender, disk outbox
-internal/state/    Go: snapshot sequence, last signature, activity cursor
+internal/state/    Go: snapshot sequence, last signature, activity cursor, delivery and collection times
+internal/worklog/  Go: rotating JSON-lines work log
 frontend/          React 18 + TypeScript + Vite + Tailwind UI
-android/app/       Kotlin: sampler service, media watcher, Health Connect reader, boot receiver, WebView activity
+android/app/       Kotlin: sampler service, watchdog job, permission checks, media watcher, Health Connect reader, boot receiver, WebView activity
 deploy/            build script, Telegram delivery of a build, legacy relay
 ```
 
@@ -69,10 +73,36 @@ Band records carry the session start in `t`, its `end`, the Health Connect `reco
 
 Stages are `awake`, `awake_in_bed`, `light`, `deep`, `rem`, `sleeping`, `out_of_bed`. The server replaces a stored record when the same `record_id` arrives again.
 
+`phone.app.heartbeat` is sent directly after each collection, bypassing the queue:
+
+```json
+{"device_id":"PKX110","chat_id":1986746872,"sent_at":"2026-12-12T10:00:05Z","app_version":"1.0.12","version_code":12,"trigger":"alarm",
+ "enabled":true,"service_running":true,"android_sdk":36,"manufacturer":"OnePlus","model":"PKX110","interval_minutes":10,
+ "options":{"events":true,"media":true,"health":true},
+ "checks":[{"id":"usage","title":"Доступ к истории использования","state":"ok","detail":"выдан","action":"Выдать","required":true}],
+ "collected":{"usage":"2026-12-12T10:00:01Z","sleep":"2026-12-12T07:30:00Z"},
+ "delivered":{"phone.usage.snapshot":"2026-12-12T10:00:04Z","phone.activity.events":"2026-12-12T10:00:03Z"},
+ "pending":0,"last_error":"","last_error_at":"","health":{"state":"available"}}
+```
+
+Check states are `ok`, `missing`, `warn` (works but degraded) and `unknown` (Android gives no way to read it, e.g. vendor autostart). Check ids: `usage`, `notifications`, `listener`, `health`, `health_sleep`, `health_exercise`, `health_steps`, `health_heart`, `health_background`, `health_data`, `battery`, `background`, `data`, `alarms`, `unused`, `autostart`, `service`, `server`. The `trigger` is `alarm`, `watchdog`, `service`, `restart`, `media`, `manual` or `stopped` (the last heartbeat before the user turns collection off). A payload the server rejects with 400, 413 or 422 is dropped from the queue and logged, so one bad batch can no longer block all later data; any other error keeps it for resend.
+
+## What can still stop collection
+
+The app cannot override these, so the permissions screen shows them and the bot warns when heartbeats stop:
+
+- Force stop in App info: Android delivers no alarms, jobs or boot events until the app is opened again.
+- ColorOS/OxygenOS autostart off, or the app swiped away while "lock in recents" is off: the vendor kills the process and may drop its alarms. Android has no API to read this, so the autostart row is always "unknown" and opens the vendor screen.
+- Battery mode "Restricted" or ColorOS "deep optimization": background work and alarms are throttled. Shown as the `background` and `battery` checks.
+- Data saver: no network in the background (`data` check).
+- Exact alarms denied (default for new installs on Android 14+): collection falls back to inexact alarms and the watchdog, so runs may be up to ~15 minutes late (`alarms` check).
+- "Pause app activity if unused": Android revokes permissions after months without opening the app (`unused` check).
+- Health Connect background reading not granted: band data is read only while the app is open.
+
 ## Tests
 
 ```
 go test ./...
 ```
 
-Covers event parsing, batching and cursor handling, media and band lines, the collect-and-queue path of the mobile API (band records are queued once), the Health Connect state in snapshots, sessions and snapshots.
+Covers the work log rotation, delivery and heartbeat to a test server (including dropping a rejected payload), event parsing, batching and cursor handling, media and band lines, the collect-and-queue path of the mobile API (band records are queued once), the Health Connect state in snapshots, sessions and snapshots.

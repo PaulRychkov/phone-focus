@@ -18,6 +18,7 @@ import (
 	"github.com/PaulRychkov/phone-focus/internal/state"
 	"github.com/PaulRychkov/phone-focus/internal/stream"
 	"github.com/PaulRychkov/phone-focus/internal/usage"
+	"github.com/PaulRychkov/phone-focus/internal/worklog"
 )
 
 var (
@@ -35,7 +36,10 @@ var (
 	lastSnapshotJSON string
 	lastCollected    int
 	healthStatus     string
+	work             *worklog.Log
 )
+
+const workLogBytes = 512 * 1024
 
 func parseAppInfo(raw string) map[string]usage.AppMeta {
 	if raw == "" {
@@ -59,13 +63,17 @@ func Configure(url, accessToken, device string, chat int64, dataDir string) erro
 	mu.Lock()
 	defer mu.Unlock()
 
+	if device == "" {
+		device = "phone"
+	}
+	work = worklog.New(filepath.Join(dataDir, "worklog.jsonl"), workLogBytes)
+	if outbox != nil && (url != baseURL || chat != chatID || accessToken != token) {
+		logLocked(worklog.LevelInfo, "config", fmt.Sprintf("настройки изменены: адрес %q, chat_id %d, токен %s", url, chat, tokenState(accessToken)))
+	}
 	baseURL = url
 	token = accessToken
 	chatID = chat
 	deviceID = device
-	if deviceID == "" {
-		deviceID = "phone"
-	}
 
 	box, err := publish.NewOutbox(filepath.Join(dataDir, "outbox"))
 	if err != nil {
@@ -84,19 +92,134 @@ func Configure(url, accessToken, device string, chat int64, dataDir string) erro
 	return nil
 }
 
+func tokenState(t string) string {
+	if strings.TrimSpace(t) == "" {
+		return "не задан"
+	}
+	return "задан"
+}
+
+// Log writes one entry to the app's work log. Kotlin logs its own steps through it.
+func Log(level, area, message string) {
+	mu.Lock()
+	defer mu.Unlock()
+	logLocked(level, area, message)
+}
+
+func logLocked(level, area, message string) {
+	if work == nil {
+		return
+	}
+	_ = work.Append(worklog.Entry{Level: level, Area: area, Msg: message})
+}
+
+// LogTail returns the last limit log entries as a JSON array, oldest first; minLevel "warn" keeps
+// only warnings and errors.
+func LogTail(limit int, minLevel string) string {
+	mu.Lock()
+	l := work
+	mu.Unlock()
+	entries, err := l.Tail(limit, minLevel)
+	if err != nil || entries == nil {
+		entries = []worklog.Entry{}
+	}
+	data, _ := json.Marshal(entries)
+	return string(data)
+}
+
+// LogText returns the whole log as plain text in the phone's time zone, for sharing.
+func LogText() string {
+	mu.Lock()
+	l := work
+	mu.Unlock()
+	entries, err := l.Tail(0, "")
+	if err != nil {
+		return "журнал не прочитан: " + err.Error()
+	}
+	return worklog.Text(entries, time.Local)
+}
+
+// Flush sends everything queued. It is a no-op until the address and chat_id are set.
+func Flush() error {
+	mu.Lock()
+	if outbox == nil {
+		mu.Unlock()
+		return fmt.Errorf("библиотека не настроена")
+	}
+	sender, box, chat := publish.NewSender(baseURL, token), outbox, chatID
+	mu.Unlock()
+	if !sender.Configured() {
+		return fmt.Errorf("адрес сервера не задан")
+	}
+	if chat == 0 {
+		return fmt.Errorf("chat_id не задан")
+	}
+	byType := map[string]int{}
+	var failures []string
+	sent, err := box.Flush(sender.Send, func(d publish.Delivery) {
+		now := time.Now().UnixMilli()
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case d.Err == nil:
+			byType[d.Type]++
+			current.MarkDelivered(d.Type, now)
+		case d.Dropped:
+			failures = append(failures, d.Err.Error())
+			logLocked(worklog.LevelError, "send", fmt.Sprintf("бот отклонил %s (%d Б), пакет удалён: %v", typeName(d.Type), d.Bytes, d.Err))
+		default:
+			current.MarkFailed(d.Err.Error(), now)
+			logLocked(worklog.LevelError, "send", fmt.Sprintf("не отправлено %s: %v", typeName(d.Type), d.Err))
+		}
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	if sent > 0 {
+		parts := make([]string, 0, len(byType))
+		for _, t := range []string{publish.TypeUsage, publish.TypeActivity} {
+			if n := byType[t]; n > 0 {
+				parts = append(parts, fmt.Sprintf("%s %d", typeName(t), n))
+			}
+		}
+		logLocked(worklog.LevelInfo, "send", fmt.Sprintf("отправлено %d (%s), в очереди %d", sent, strings.Join(parts, ", "), box.Size()))
+	}
+	_ = state.Save(statePath, current)
+	if err == nil && len(failures) > 0 {
+		return fmt.Errorf("бот отклонил %d пакетов: %s", len(failures), failures[0])
+	}
+	return err
+}
+
+func typeName(t string) string {
+	switch t {
+	case publish.TypeUsage:
+		return "снимок"
+	case publish.TypeActivity:
+		return "лента"
+	case publish.TypeHeartbeat:
+		return "сигнал"
+	case "":
+		return "пакет"
+	}
+	return t
+}
+
 func Push(rawEvents string, appInfoJSON string, windowSeconds int64, nowMillis int64) error {
 	snapshot, sender, box, err := prepare(rawEvents, appInfoJSON, windowSeconds, nowMillis)
 	if err != nil {
+		Log(worklog.LevelError, "usage", "снимок не собран: "+err.Error())
 		return err
 	}
 
-	var sendErr error
-	if sender.Configured() {
-		_, sendErr = box.Flush(sender.Send)
-	}
-
 	mu.Lock()
-	summary = describe(snapshot, box.Size(), sender.Configured(), sendErr)
+	chat := chatID
+	mu.Unlock()
+	var sendErr error
+	if sender.Configured() && chat != 0 {
+		sendErr = Flush()
+	}
+	mu.Lock()
+	summary = describe(snapshot, box.Size(), sender.Configured(), chat != 0, sendErr)
 	mu.Unlock()
 	return sendErr
 }
@@ -152,6 +275,8 @@ func prepare(rawEvents string, appInfoJSON string, windowSeconds int64, nowMilli
 		if err := outbox.Enqueue(snapshot.Seq, id, payload); err != nil {
 			return usage.Snapshot{}, nil, nil, err
 		}
+		current.MarkCollected("usage", now.UnixMilli())
+		_ = state.Save(statePath, current)
 	}
 
 	return snapshot, publish.NewSender(baseURL, token), outbox, nil
@@ -229,7 +354,8 @@ func Collect(rawEvents string, appInfoJSON string, timezone string, nowMillis in
 		return 0, err
 	}
 	all := append(append(events, media...), health...)
-	for _, batch := range stream.Batches(all, deviceID, chatID, timezone) {
+	batches := stream.Batches(all, deviceID, chatID, timezone)
+	for _, batch := range batches {
 		id := uuid.NewString()
 		payload, err := publish.MarshalType(publish.TypeActivity, id, deviceID, now, batch)
 		if err != nil {
@@ -255,7 +381,135 @@ func Collect(rawEvents string, appInfoJSON string, timezone string, nowMillis in
 		}
 	}
 	lastCollected = len(all)
+	counts := map[string]int{}
+	for _, ev := range all {
+		counts[collectedKind(ev.Kind)]++
+	}
+	for kind, n := range counts {
+		if n > 0 {
+			current.MarkCollected(kind, now.UnixMilli())
+		}
+	}
+	if err := state.Save(statePath, current); err != nil {
+		return 0, err
+	}
+	if len(all) > 0 {
+		logLocked(worklog.LevelInfo, "collect", fmt.Sprintf("лента: событий %d (экран и приложения %d, медиа %d, сон %d, тренировки %d), пачек %d",
+			len(all), counts["events"], counts["media"], counts[stream.KindSleep], counts[stream.KindWorkout], len(batches)))
+	}
 	return len(all), nil
+}
+
+func collectedKind(kind string) string {
+	switch kind {
+	case stream.KindMedia, stream.KindSleep, stream.KindWorkout:
+		return kind
+	}
+	return "events"
+}
+
+// Heartbeat sends the app's own state to the bot right away, past the queue: appJSON is a JSON
+// object from the app (version, trigger, enabled, checks, ...); delivery and collection times, the
+// queue size, the last error and the Health Connect status are added here. A heartbeat that does
+// not get through is not kept, the next one carries the same state.
+func Heartbeat(appJSON string, nowMillis int64) error {
+	mu.Lock()
+	if outbox == nil {
+		mu.Unlock()
+		return fmt.Errorf("библиотека не настроена")
+	}
+	body := map[string]any{}
+	if strings.TrimSpace(appJSON) != "" {
+		if err := json.Unmarshal([]byte(appJSON), &body); err != nil {
+			mu.Unlock()
+			return fmt.Errorf("состояние приложения не разобрано: %w", err)
+		}
+	}
+	now := time.Now()
+	if nowMillis > 0 {
+		now = time.UnixMilli(nowMillis)
+	}
+	body["device_id"] = deviceID
+	body["chat_id"] = chatID
+	body["sent_at"] = now.UTC().Format(time.RFC3339)
+	body["delivered"] = isoTimes(current.Delivered)
+	body["collected"] = isoTimes(current.Collected)
+	body["pending"] = outbox.Size()
+	body["last_error"] = current.LastError
+	body["last_error_at"] = isoTime(current.LastErrorAt)
+	if healthStatus != "" {
+		body["health"] = json.RawMessage(healthStatus)
+	}
+	payload, err := publish.MarshalType(publish.TypeHeartbeat, uuid.NewString(), deviceID, now, body)
+	sender, chat := publish.NewSender(baseURL, token), chatID
+	mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if !sender.Configured() || chat == 0 {
+		return fmt.Errorf("адрес сервера или chat_id не заданы")
+	}
+	sendErr := sender.Send(payload)
+	mu.Lock()
+	defer mu.Unlock()
+	if sendErr != nil {
+		current.LastHeartbeatError = sendErr.Error()
+		logLocked(worklog.LevelError, "heartbeat", "сигнал в бот не отправлен: "+sendErr.Error())
+	} else {
+		if current.LastHeartbeatError != "" {
+			logLocked(worklog.LevelInfo, "heartbeat", "сигнал в бот снова проходит")
+		}
+		current.LastHeartbeatAt = now.UnixMilli()
+		current.LastHeartbeatError = ""
+	}
+	_ = state.Save(statePath, current)
+	return sendErr
+}
+
+func isoTime(ms int64) string {
+	if ms <= 0 {
+		return ""
+	}
+	return time.UnixMilli(ms).UTC().Format(time.RFC3339)
+}
+
+func isoTimes(m map[string]int64) map[string]string {
+	out := map[string]string{}
+	for k, v := range m {
+		if v > 0 {
+			out[k] = isoTime(v)
+		}
+	}
+	return out
+}
+
+// DeliveryStatus is the delivery state for the app screen as JSON: unix ms of the last delivery
+// per type and collection per kind, the queue, the last errors.
+func DeliveryStatus() string {
+	mu.Lock()
+	defer mu.Unlock()
+	pending := 0
+	if outbox != nil {
+		pending = outbox.Size()
+	}
+	data, _ := json.Marshal(map[string]any{
+		"configured":           baseURL != "" && chatID != 0,
+		"delivered":            orEmpty(current.Delivered),
+		"collected":            orEmpty(current.Collected),
+		"pending":              pending,
+		"last_error":           current.LastError,
+		"last_error_at":        current.LastErrorAt,
+		"last_heartbeat_at":    current.LastHeartbeatAt,
+		"last_heartbeat_error": current.LastHeartbeatError,
+	})
+	return string(data)
+}
+
+func orEmpty(m map[string]int64) map[string]int64 {
+	if m == nil {
+		return map[string]int64{}
+	}
+	return m
 }
 
 func readJournal(path, what string, parse func(string) (stream.Event, bool)) ([]stream.Event, error) {
@@ -302,7 +556,7 @@ func Pending() int {
 	return outbox.Size()
 }
 
-func describe(s usage.Snapshot, queued int, configured bool, sendErr error) string {
+func describe(s usage.Snapshot, queued int, configured, chatSet bool, sendErr error) string {
 	today := s.Today.TotalForegroundSeconds
 	lines := []string{
 		fmt.Sprintf("Сейчас: %s", orDash(s.ForegroundApp)),
@@ -314,6 +568,8 @@ func describe(s usage.Snapshot, queued int, configured bool, sendErr error) stri
 	switch {
 	case !configured:
 		lines = append(lines, "Адрес сервера не задан — данные копятся на телефоне")
+	case !chatSet:
+		lines = append(lines, "chat_id не задан — данные копятся на телефоне")
 	case sendErr != nil:
 		lines = append(lines, "Ошибка отправки: "+sendErr.Error())
 	default:
