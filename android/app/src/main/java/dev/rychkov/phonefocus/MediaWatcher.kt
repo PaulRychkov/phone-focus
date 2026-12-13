@@ -7,7 +7,6 @@ import android.media.session.MediaController
 import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
-import android.os.Build
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -26,6 +25,11 @@ class MediaWatcher : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
+        if (!Lifecycle.collecting(this)) {
+            requestUnbind()
+            return
+        }
+        connected = this
         SamplerService.configure(applicationContext)
         runCatching { Focus.log("info", "media", "доступ к уведомлениям подключён") }
         val sessions = getSystemService(MediaSessionManager::class.java) ?: return
@@ -43,15 +47,17 @@ class MediaWatcher : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
-        runCatching { Focus.log("warn", "media", "доступ к уведомлениям отключён системой, прошу переподключить") }
+        connected = null
         release()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            requestRebind(ComponentName(this, MediaWatcher::class.java))
+        if (Lifecycle.collecting(this)) {
+            runCatching { Focus.log("warn", "media", "доступ к уведомлениям отключён системой, прошу переподключить") }
+            connect(this)
         }
         super.onListenerDisconnected()
     }
 
     override fun onDestroy() {
+        connected = null
         release()
         writer.shutdown()
         super.onDestroy()
@@ -128,6 +134,19 @@ class MediaWatcher : NotificationListenerService() {
     companion object {
         private const val STATE_STOPPED = "stopped"
         private val lastKey = HashMap<String, String>()
+
+        @Volatile
+        private var connected: MediaWatcher? = null
+
+        fun connect(context: Context) {
+            if (connected == null && granted(context)) {
+                runCatching { requestRebind(ComponentName(context, MediaWatcher::class.java)) }
+            }
+        }
+
+        fun disconnect() {
+            runCatching { connected?.requestUnbind() }
+        }
 
         fun stateName(state: Int?): String = when (state) {
             PlaybackState.STATE_PLAYING -> "playing"

@@ -21,7 +21,7 @@ class Watchdog : JobService() {
         thread {
             try {
                 val prefs = app.getSharedPreferences(SamplerService.PREFS, Context.MODE_PRIVATE)
-                if (prefs.getBoolean("enabled", false)) {
+                if (Lifecycle.collecting(app)) {
                     SamplerService.configure(app)
                     val last = prefs.getLong(SamplerService.LAST_CYCLE, 0L)
                     val late = System.currentTimeMillis() - last > SamplerService.INTERVAL_MS + LATE_SLACK_MS
@@ -30,7 +30,7 @@ class Watchdog : JobService() {
                         SamplerService.runCycle(app, "watchdog")
                         SamplerService.scheduleNext(app)
                     }
-                    if (!SamplerService.running) SamplerService.start(app)
+                    if (Lifecycle.mode(app) == RunMode.ON && !SamplerService.running) SamplerService.start(app)
                 }
             } finally {
                 jobFinished(params, false)

@@ -2,7 +2,8 @@ export interface Status {
   version?: string
   usageAccess: boolean
   batteryFree: boolean
-  enabled: boolean
+  mode: 'on' | 'collect' | 'off'
+  selfRestore: boolean
   url: string
   token: string
   chat: string
@@ -81,7 +82,10 @@ interface BridgeApi {
   snapshot(): string
   sampleNow(): void
   save(url: string, token: string, chat: string): void
-  stop(): void
+  setSelfRestore(on: boolean): void
+  closeApp(): void
+  turnOff(): void
+  exitApp(): void
   setOption(name: string, value: boolean): void
   openUsageAccess(): void
   openNotificationAccess(): void
@@ -94,13 +98,15 @@ declare global {
   interface Window {
     Bridge?: BridgeApi
     refresh?: () => void
+    askClose?: () => void
   }
 }
 
 const fallback: Status = {
   usageAccess: false,
   batteryFree: false,
-  enabled: false,
+  mode: 'off',
+  selfRestore: true,
   url: '',
   token: '',
   chat: '',
@@ -192,7 +198,10 @@ export function formatDuration(seconds: number): string {
 
 export const bridge = {
   save: (url: string, token: string, chat: string) => window.Bridge?.save(url, token, chat),
-  stop: () => window.Bridge?.stop(),
+  setSelfRestore: (on: boolean) => window.Bridge?.setSelfRestore(on),
+  closeApp: () => window.Bridge?.closeApp(),
+  turnOff: () => window.Bridge?.turnOff(),
+  exitApp: () => window.Bridge?.exitApp(),
   sampleNow: () => window.Bridge?.sampleNow(),
   setOption: (name: 'events' | 'media' | 'health', value: boolean) => window.Bridge?.setOption(name, value),
   openUsageAccess: () => window.Bridge?.openUsageAccess(),

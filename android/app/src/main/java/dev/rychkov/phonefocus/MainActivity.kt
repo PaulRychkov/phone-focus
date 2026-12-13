@@ -8,11 +8,13 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.os.Process
 import android.provider.Settings
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.widget.FrameLayout
+import android.window.OnBackInvokedDispatcher
 import focus.Focus
 import org.json.JSONObject
 import kotlin.concurrent.thread
@@ -30,10 +32,6 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         SamplerService.configure(applicationContext)
-        if (prefs().getBoolean("enabled", false)) {
-            Watchdog.ensure(applicationContext)
-            if (!SamplerService.running) SamplerService.start(applicationContext)
-        }
 
         val html = assets.open("index.html").bufferedReader().use { it.readText() }
         web = WebView(this).apply {
@@ -56,6 +54,23 @@ class MainActivity : Activity() {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { close() }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (Lifecycle.mode(this) != RunMode.ON || !SamplerService.running) Lifecycle.turnOn(applicationContext)
+    }
+
+    @Deprecated("Android до 13 сообщает о кнопке «Назад» только так")
+    override fun onBackPressed() = close()
+
+    private fun close() {
+        if (Lifecycle.selfRestore(this)) {
+            moveTaskToBack(true)
+        } else {
+            web.evaluateJavascript("window.askClose && window.askClose()", null)
         }
     }
 
@@ -130,7 +145,8 @@ class MainActivity : Activity() {
                 .put("version", version)
                 .put("usageAccess", SamplerService.hasAccess(this@MainActivity))
                 .put("batteryFree", power.isIgnoringBatteryOptimizations(packageName))
-                .put("enabled", saved.getBoolean("enabled", false))
+                .put("mode", Lifecycle.mode(this@MainActivity).name.lowercase())
+                .put("selfRestore", Lifecycle.selfRestore(this@MainActivity))
                 .put("url", saved.getString("url", ""))
                 .put("token", saved.getString("token", ""))
                 .put("chat", saved.getString("chat", ""))
@@ -177,17 +193,9 @@ class MainActivity : Activity() {
             val app = applicationContext
             when (id) {
                 "service" -> {
-                    if (prefs().getBoolean("enabled", false)) {
-                        Focus.log("info", "service", "перезапуск сбора с экрана приложения")
-                        SamplerService.stop(app)
-                        prefs().edit().putBoolean("enabled", true).apply()
-                    } else {
-                        prefs().edit().putBoolean("enabled", true).apply()
-                        Focus.log("info", "service", "сбор включён с экрана приложения")
-                    }
-                    SamplerService.configure(app)
-                    SamplerService.scheduleNext(app)
-                    SamplerService.start(app)
+                    Focus.log("info", "service", "перезапуск сбора с экрана приложения")
+                    SamplerService.stop(app)
+                    Lifecycle.turnOn(app)
                 }
                 "server" -> SamplerService.cycleAsync(app, "manual")
                 "health", "health_sleep", "health_exercise", "health_steps", "health_heart", "health_background" -> requestHealth()
@@ -223,27 +231,26 @@ class MainActivity : Activity() {
                 .putString("url", url.trim())
                 .putString("token", token.trim())
                 .putString("chat", chat.trim())
-                .putBoolean("enabled", true)
-                .apply()
-            SamplerService.configure(applicationContext)
-            SamplerService.scheduleNext(applicationContext)
-            SamplerService.start(applicationContext)
+                .commit()
+            Lifecycle.turnOn(applicationContext)
         }
 
         @JavascriptInterface
-        fun stop() {
-            prefs().edit().putBoolean("enabled", false).apply()
-            Focus.log("info", "service", "сбор выключен с экрана приложения")
-            SamplerService.stop(applicationContext)
-            val app = applicationContext
-            thread {
-                runCatching {
-                    Focus.heartbeat(
-                        SamplerService.heartbeatJson(app, "stopped", Checks.all(app), System.currentTimeMillis()).toString(),
-                        System.currentTimeMillis(),
-                    )
-                }
-            }
+        fun setSelfRestore(on: Boolean) = Lifecycle.setSelfRestore(applicationContext, on)
+
+        @JavascriptInterface
+        fun closeApp() = runOnUiThread { moveTaskToBack(true) }
+
+        @JavascriptInterface
+        fun turnOff() {
+            Lifecycle.turnOff(applicationContext)
+            runOnUiThread { finishAndRemoveTask() }
+        }
+
+        @JavascriptInterface
+        fun exitApp() {
+            Lifecycle.exit(applicationContext) { Process.killProcess(Process.myPid()) }
+            runOnUiThread { finishAndRemoveTask() }
         }
 
         @JavascriptInterface

@@ -53,14 +53,17 @@ class SamplerService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         Focus.log("info", "service", "приложение убрано из недавних")
-        scheduleNext(applicationContext)
+        if (Lifecycle.mode(this) == RunMode.ON) {
+            scheduleNext(applicationContext, RESUME_MS)
+            if (!Lifecycle.selfRestore(this)) CloseQuestion.show(this)
+        }
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
         running = false
-        val enabled = getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean("enabled", false)
-        Focus.log(if (enabled) "warn" else "info", "service", if (enabled) "служба остановлена при включённом сборе" else "служба остановлена")
+        val wanted = Lifecycle.mode(this) == RunMode.ON
+        Focus.log(if (wanted) "warn" else "info", "service", if (wanted) "служба остановлена при включённом сборе" else "служба остановлена")
         super.onDestroy()
     }
 
@@ -93,6 +96,7 @@ class SamplerService : Service() {
     companion object {
         const val PREFS = "phone_focus"
         const val INTERVAL_MS = 10L * 60 * 1000
+        private const val RESUME_MS = 1500L
         const val WINDOW_MS = 10L * 60 * 1000
         const val BACKFILL_MS = 7L * 24 * 60 * 60 * 1000
         const val OPT_EVENTS = "collect_events"
@@ -123,7 +127,7 @@ class SamplerService : Service() {
         fun sampleIfDue(context: Context, trigger: String = "notification") {
             val app = context.applicationContext
             val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            if (!prefs.getBoolean("enabled", false)) return
+            if (!Lifecycle.collecting(app)) return
             if (System.currentTimeMillis() - prefs.getLong(LAST_SAMPLE, 0L) < INTERVAL_MS - DUE_SLACK_MS) return
             thread {
                 runCycle(app, trigger)
@@ -192,7 +196,8 @@ class SamplerService : Service() {
                 .put("app_version", info?.versionName ?: "")
                 .put("version_code", code)
                 .put("trigger", trigger)
-                .put("enabled", prefs.getBoolean("enabled", false))
+                .put("enabled", Lifecycle.collecting(context))
+                .put("mode", Lifecycle.mode(context).name.lowercase())
                 .put("service_running", running)
                 .put("android_sdk", Build.VERSION.SDK_INT)
                 .put("manufacturer", Build.MANUFACTURER ?: "")
@@ -320,9 +325,9 @@ class SamplerService : Service() {
         }
 
         /** Next cycle in [INTERVAL_MS]: an exact alarm when allowed (it also lets the receiver start the service), otherwise an inexact one. */
-        fun scheduleNext(context: Context) {
+        fun scheduleNext(context: Context, delayMs: Long = INTERVAL_MS) {
             val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val at = System.currentTimeMillis() + INTERVAL_MS
+            val at = System.currentTimeMillis() + delayMs
             try {
                 val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
                 if (exact) {
@@ -359,7 +364,16 @@ class SamplerService : Service() {
         fun stop(context: Context) {
             cancel(context)
             Watchdog.cancel(context)
+            stopService(context)
+        }
+
+        fun stopService(context: Context) {
             context.stopService(Intent(context, SamplerService::class.java))
+        }
+
+        fun sayStopped(context: Context) {
+            val now = System.currentTimeMillis()
+            runCatching { Focus.heartbeat(heartbeatJson(context, "stopped", Checks.all(context), now).toString(), now) }
         }
     }
 }

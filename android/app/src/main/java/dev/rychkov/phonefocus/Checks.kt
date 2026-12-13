@@ -180,17 +180,17 @@ object Checks {
 
     private fun service(context: Context): Check {
         val prefs = context.getSharedPreferences(SamplerService.PREFS, Context.MODE_PRIVATE)
-        val enabled = prefs.getBoolean("enabled", false)
+        val mode = Lifecycle.mode(context)
         val last = prefs.getLong(SamplerService.LAST_CYCLE, 0L)
         val ago = System.currentTimeMillis() - last
         val (state, detail) = when {
-            !enabled -> MISSING to "сбор выключен"
+            mode == RunMode.OFF -> MISSING to "сбор выключен"
             last == 0L -> MISSING to "замеров ещё не было"
             ago > SILENT_AFTER_MS -> MISSING to "последний замер ${time(last)} — фоновый сбор остановлен системой"
             else -> OK to "последний замер ${time(last)} (${prefs.getString(SamplerService.LAST_TRIGGER, "") ?: ""})" +
-                if (SamplerService.running) "" else ", служба не запущена"
+                if (SamplerService.running || mode == RunMode.COLLECT) "" else ", служба не запущена"
         }
-        return Check("service", "Фоновый сбор", state, detail, if (enabled) "Перезапустить" else "Включить", true)
+        return Check("service", "Фоновый сбор", state, detail, if (mode != RunMode.OFF) "Перезапустить" else "Включить", true)
     }
 
     private fun server(): Check {

@@ -14,7 +14,6 @@ import {
   Send,
   Share2,
   ShieldCheck,
-  Square,
   XCircle,
   Zap,
 } from 'lucide-react'
@@ -35,6 +34,7 @@ import {
   type Snapshot,
   type Status,
 } from './bridge'
+import CloseDialog, { type CloseQuestion } from './CloseDialog'
 
 const CATEGORIES: Record<string, { name: string; color: string; distracting: boolean }> = {
   work: { name: 'Работа', color: '#007D9C', distracting: false },
@@ -205,10 +205,60 @@ function CollectCard({ status, onChanged }: { status: Status; onChanged: () => v
   )
 }
 
+function AppCard({ status, onChanged, onAsk }: { status: Status; onChanged: () => void; onAsk: (q: CloseQuestion) => void }) {
+  const outline = 'rounded-card border px-3 py-1.5 text-sm transition'
+  return (
+    <Card title="Приложение" icon={<Activity className="h-5 w-5" />}>
+      <div className="divide-y divide-slate-100">
+        <div className="flex items-center gap-3 py-3">
+          <BatteryCharging className={`h-5 w-5 ${status.mode === 'on' ? 'text-success' : 'text-muted'}`} />
+          <span>{status.mode === 'on' ? 'Сбор включён и работает в фоне' : 'Сбор выключен'}</span>
+        </div>
+        <label className="flex cursor-pointer items-start gap-3 py-3">
+          <input
+            type="checkbox"
+            data-testid="no-self-restore"
+            className="mt-1 h-5 w-5 shrink-0 accent-primary"
+            checked={!status.selfRestore}
+            onChange={(e) => {
+              bridge.setSelfRestore(!e.target.checked)
+              onChanged()
+            }}
+          />
+          <span>
+            <span className="block text-ink">Не самовосстанавливать</span>
+            <span className="block text-sm text-muted">
+              {status.selfRestore
+                ? 'Сейчас приложение работает всегда: если его закрыть, смахнуть или выгрузить, оно включится само.'
+                : 'При закрытии появится вопрос. После подтверждения приложение само не вернётся, а данные продолжат собираться.'}
+            </span>
+          </span>
+        </label>
+        <div className="flex flex-wrap gap-2 pt-3">
+          <button
+            data-testid="app-close"
+            className={`${outline} border-primary text-primary-dark hover:bg-primary-light/10`}
+            onClick={() => (status.selfRestore ? bridge.closeApp() : onAsk('close'))}
+          >
+            Закрыть
+          </button>
+          <button
+            data-testid="app-exit"
+            className={`${outline} border-danger text-danger hover:bg-danger hover:text-white`}
+            onClick={() => onAsk('exit')}
+          >
+            Выключить полностью
+          </button>
+        </div>
+      </div>
+    </Card>
+  )
+}
+
 function CheckIcon({ state }: { state: Check['state'] }) {
   if (state === 'ok') return <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-success" />
   if (state === 'missing') return <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-danger" />
-  if (state === 'warn') return <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-500" />
+  if (state === 'warn') return <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-primary-dark" />
   return <HelpCircle className="mt-0.5 h-5 w-5 shrink-0 text-muted" />
 }
 
@@ -235,7 +285,7 @@ function ChecksCard({ checks, onChanged }: { checks: Check[]; onChanged: () => v
                 </div>
                 <div
                   className={
-                    c.state === 'missing' ? 'text-sm text-danger' : c.state === 'warn' ? 'text-sm text-amber-600' : 'text-sm text-muted'
+                    c.state === 'missing' ? 'text-sm text-danger' : c.state === 'warn' ? 'text-sm text-primary-dark' : 'text-sm text-muted'
                   }
                 >
                   {c.detail}
@@ -338,7 +388,7 @@ function LogCard({ tick }: { tick: number }) {
     setEntries(readLog(limit, onlyProblems ? 'warn' : 'info').reverse())
   }, [tick, limit, onlyProblems])
   const color = (level: LogEntry['level']) =>
-    level === 'error' ? 'text-danger' : level === 'warn' ? 'text-amber-600' : 'text-ink'
+    level === 'error' ? 'text-danger' : level === 'warn' ? 'text-primary-dark' : 'text-ink'
   return (
     <Card title="Журнал работы" icon={<FileText className="h-5 w-5" />}>
       <div className="mb-3 flex items-center justify-between gap-2">
@@ -403,6 +453,7 @@ export default function App() {
   const [checks, setChecks] = useState<Check[]>(readChecks)
   const [delivery, setDelivery] = useState<Delivery | null>(readDelivery)
   const [tick, setTick] = useState(0)
+  const [question, setQuestion] = useState<CloseQuestion | null>(null)
 
   const refresh = () => {
     const next = readStatus()
@@ -420,6 +471,7 @@ export default function App() {
     setToken(initial.token)
     setChat(initial.chat)
     window.refresh = () => refresh()
+    window.askClose = () => setQuestion('close')
     const timer = window.setInterval(refresh, 5000)
     return () => window.clearInterval(timer)
   }, [])
@@ -429,6 +481,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-canvas px-5 py-8 font-sans text-ink">
+      {question && <CloseDialog question={question} onDone={() => setQuestion(null)} />}
       <div className="mx-auto flex max-w-md flex-col gap-5">
         <header>
           <h1 className="text-2xl font-semibold">
@@ -437,28 +490,7 @@ export default function App() {
           <p className="text-sm text-muted">Замер использования приложений раз в 10 минут</p>
         </header>
 
-        <Card title="Состояние" icon={<Activity className="h-5 w-5" />}>
-          <div className="divide-y divide-slate-100">
-            <div className="flex items-center justify-between py-3">
-              <div className="flex items-center gap-3">
-                <BatteryCharging className={`h-5 w-5 ${status.enabled ? 'text-success' : 'text-muted'}`} />
-                <span>{status.enabled ? 'Сбор включён' : 'Сбор выключен'}</span>
-              </div>
-              {status.enabled && (
-                <button
-                  onClick={() => {
-                    bridge.stop()
-                    refresh()
-                  }}
-                  className="flex items-center gap-1.5 rounded-card border border-slate-300 px-3 py-1.5 text-sm text-muted transition hover:border-danger hover:text-danger"
-                >
-                  <Square className="h-4 w-4" />
-                  Выключить
-                </button>
-              )}
-            </div>
-          </div>
-        </Card>
+        <AppCard status={status} onChanged={refresh} onAsk={setQuestion} />
 
         <ChecksCard checks={checks} onChanged={refresh} />
 
@@ -510,7 +542,7 @@ export default function App() {
                 }}
                 className="rounded-card bg-primary px-4 py-2 font-medium text-white transition hover:bg-primary-dark"
               >
-                Сохранить и включить сбор
+                Сохранить
               </button>
               {saved && <span className="text-sm text-success">сохранено</span>}
             </div>

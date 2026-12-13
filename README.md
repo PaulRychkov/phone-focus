@@ -11,6 +11,7 @@ phone-focus records how the phone is actually used and ships it to the motivatio
 - Usage snapshots every 10 minutes (`phone.usage.snapshot`): per-app time for the last window and for today, launches, unlocks, current app, distracting time.
 - Both collectors are switchable in the app and enabled by default.
 - Offline-safe disk outbox with ordered resend; the server de-duplicates repeated events.
+- Three modes. By default the app always restores itself: closing it, swiping it away or killing it does not stop the collection. With "Do not restore" switched on, closing asks for confirmation; after it there is no service and no notification, while the collection goes on from alarms and the system job. "Turn off completely" stops everything. Opening the app turns it on again.
 - Foreground service with exact alarms, restarts after reboot and app update, plus a 15-minute JobScheduler watchdog that reruns a missed collection and restarts the service.
 - Permissions screen: every permission and setting the app depends on, with its live state and a button that opens the right settings page. The list is rechecked on every app open and every collection; a lost permission is written to the work log and reported to the bot.
 - Work log (`worklog.jsonl`, rotated at 512 KB into one `.1` file): each collection run, what was read and sent, HTTP errors, rejected payloads, permission changes, service restarts. Viewable in the app with an "only problems" filter and exportable through the share sheet.
@@ -27,14 +28,14 @@ internal/state/    Go: snapshot sequence, last signature, activity cursor, deliv
 internal/worklog/  Go: rotating JSON-lines work log
 frontend/          React 18 + TypeScript + Vite + Tailwind UI
 android/app/       Kotlin: sampler service, watchdog job, permission checks, media watcher, Health Connect reader, boot receiver, WebView activity
-deploy/            build script, Telegram delivery of a build, legacy relay
+deploy/            build script, legacy relay
 ```
 
 ## Getting started
 
-Build steps and the local toolchain (JDK 21, Android SDK 36, NDK, Gradle 8.11, gomobile) are in [BUILD.md](BUILD.md). In short: `deploy/build-android.ps1` builds the UI, binds the Go core into `focus.aar`, assembles and signs the release APK. `deploy/send-apk.ps1 -Apk <file>` sends a build to the owner's Telegram chat through the motivation-bot (the bot token and `BOT_CHAT_CHAT_ID` are read from the bot env file, by default `../activization_bot/vault/env/motivation-bot-vm.env`; the Bot API takes files up to 50 MB).
+Build steps and the local toolchain (JDK 21, Android SDK 36, NDK, Gradle 8.11, gomobile) are in [BUILD.md](BUILD.md). In short: `deploy/build-android.ps1` builds the UI, binds the Go core into `focus.aar`, assembles and signs the release APK. `infra/windows/send-apk.ps1` of the ecosystem meta repository sends a build to the owner through the Telegram bot.
 
-After installing: grant usage access, disable battery optimization, grant notification access (on Android 13+ sideloaded apps first need "Allow restricted settings" in App info), fill in server URL, token and `chat_id`, press "Save and start". On ColorOS also allow autostart, lock the app in recents and turn off the night battery optimization (Settings → Battery → Advanced): it closes background apps while the phone sleeps. For the band: in Mi Fitness open Profile → Third-party data → Health Connect and connect it, then press "Allow" on the band row of phone-focus and grant sleep, exercise, steps, heart rate and background reading. Steps and heart rate are only counted, to see whether the band app writes to Health Connect at all. When something is still missing, "Allow" opens the app's page in Health Connect, because Android ignores repeated permission requests after a denial. Health Connect needs Android 9 or newer (it is built into Android 14+).
+After installing: grant usage access, disable battery optimization, grant notification access (on Android 13+ sideloaded apps first need "Allow restricted settings" in App info), fill in server URL, token and `chat_id`, press "Save". On ColorOS also allow autostart, lock the app in recents and turn off the night battery optimization (Settings → Battery → Advanced): it closes background apps while the phone sleeps. For the band: in Mi Fitness open Profile → Third-party data → Health Connect and connect it, then press "Allow" on the band row of phone-focus and grant sleep, exercise, steps, heart rate and background reading. Steps and heart rate are only counted, to see whether the band app writes to Health Connect at all. When something is still missing, "Allow" opens the app's page in Health Connect, because Android ignores repeated permission requests after a denial. Health Connect needs Android 9 or newer (it is built into Android 14+).
 
 ## Configuration
 
@@ -56,7 +57,7 @@ All data goes to `POST {url}/ingest/v1/phone-usage` as CloudEvents 1.0 with `sou
 `phone.activity.events` carries up to 500 events:
 
 ```json
-{"device_id":"PKX110","chat_id":1986746872,"timezone":"Asia/Qyzylorda","from":"2026-12-09T01:00:00.000Z","to":"2026-12-09T01:20:00.000Z","events":[
+{"device_id":"PKX110","chat_id":100000000,"timezone":"Asia/Qyzylorda","from":"2026-12-09T01:00:00.000Z","to":"2026-12-09T01:20:00.000Z","events":[
  {"t":"2026-12-09T01:00:00.000Z","kind":"app_resumed","package":"com.google.android.youtube","label":"YouTube","category":"video","class":"WatchWhileActivity"},
  {"t":"2026-12-09T01:00:02.000Z","kind":"media","package":"com.google.android.youtube","label":"YouTube","category":"video","state":"playing","title":"Video title","artist":"Channel","duration_ms":613000}
 ]}
@@ -76,8 +77,8 @@ Stages are `awake`, `awake_in_bed`, `light`, `deep`, `rem`, `sleeping`, `out_of_
 `phone.app.heartbeat` is sent directly after each collection, bypassing the queue:
 
 ```json
-{"device_id":"PKX110","chat_id":1986746872,"sent_at":"2026-12-12T10:00:05Z","app_version":"1.0.12","version_code":12,"trigger":"alarm",
- "enabled":true,"service_running":true,"android_sdk":36,"manufacturer":"OnePlus","model":"PKX110","interval_minutes":10,
+{"device_id":"PKX110","chat_id":100000000,"sent_at":"2026-12-12T10:00:05Z","app_version":"1.0.12","version_code":12,"trigger":"alarm",
+ "enabled":true,"mode":"on","service_running":true,"android_sdk":36,"manufacturer":"OnePlus","model":"PKX110","interval_minutes":10,
  "options":{"events":true,"media":true,"health":true},
  "checks":[{"id":"usage","title":"Доступ к истории использования","state":"ok","detail":"выдан","action":"Выдать","required":true}],
  "collected":{"usage":"2026-12-12T10:00:01Z","sleep":"2026-12-12T07:30:00Z"},

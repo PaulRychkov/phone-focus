@@ -8,8 +8,7 @@ import focus.Focus
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val app = context.applicationContext
-        val prefs = app.getSharedPreferences(SamplerService.PREFS, Context.MODE_PRIVATE)
-        if (!prefs.getBoolean("enabled", false)) return
+        if (!Lifecycle.collecting(app)) return
         SamplerService.configure(app)
         val what = when (intent?.action) {
             Intent.ACTION_MY_PACKAGE_REPLACED -> "приложение обновлено"
@@ -18,6 +17,7 @@ class BootReceiver : BroadcastReceiver() {
         }
         runCatching { Focus.log("info", "boot", "$what — запускаю сбор") }
         SamplerService.scheduleNext(app)
-        SamplerService.start(app)
+        if (Lifecycle.mode(app) == RunMode.ON) SamplerService.start(app) else SamplerService.cycleAsync(app, "boot")
+        Watchdog.ensure(app)
     }
 }
