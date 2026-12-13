@@ -1,10 +1,17 @@
 param(
-    [Parameter(Mandatory = $true)][string]$Apk,
+    [string]$Apk = '',
     [string]$EnvFile = '',
     [string]$Version = ''
 )
 $ErrorActionPreference = 'Stop'
-if (-not $EnvFile) { $EnvFile = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) '..\..\activization_bot\vault\env\motivation-bot-vm.env' }
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+if (-not $Apk) {
+    $Apk = Join-Path $here '..\android\app\build\outputs\apk\release\app-release.apk'
+    if (-not $Version) {
+        $Version = '1.0.' + (Select-String -Path (Join-Path $here '..\android\version.properties') -Pattern '^build=(\d+)').Matches.Groups[1].Value
+    }
+}
+if (-not $EnvFile) { $EnvFile = Join-Path $here '..\..\activization_bot\vault\env\motivation-bot-vm.env' }
 
 if (-not (Test-Path -LiteralPath $Apk)) { throw "APK not found: $Apk" }
 $size = (Get-Item -LiteralPath $Apk).Length

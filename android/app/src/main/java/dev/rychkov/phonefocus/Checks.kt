@@ -67,6 +67,7 @@ object Checks {
         out += exactAlarms(context)
         out += unusedApp(context)
         out += autostart()
+        if (colorOs()) out += nightOptimization()
         out += service(context)
         out += server()
         return out
@@ -165,6 +166,15 @@ object Checks {
     private fun autostart() = Check(
         "autostart", "Автозапуск", UNKNOWN,
         "Android не сообщает это состояние — проверь вручную; на OnePlus настройка иногда сбрасывается сама",
+        "Открыть", true,
+    )
+
+    private fun colorOs(): Boolean =
+        listOf("oneplus", "oppo", "realme").any { it == (Build.MANUFACTURER ?: "").lowercase(Locale.ROOT) }
+
+    private fun nightOptimization() = Check(
+        "night", "Ночная оптимизация батареи", UNKNOWN,
+        "OnePlus ночью сам закрывает фоновые приложения: Настройки → Батарея → Дополнительно → выключи «Оптимизация в режиме сна»",
         "Открыть", true,
     )
 
@@ -286,6 +296,7 @@ object Checks {
                 add(details)
             }
             "autostart" -> autostartIntents() + details
+            "night" -> listOf(Intent(Intent.ACTION_POWER_USAGE_SUMMARY), Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS), details)
             else -> listOf(details)
         }
     }

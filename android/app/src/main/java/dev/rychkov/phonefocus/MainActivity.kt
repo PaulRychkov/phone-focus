@@ -191,7 +191,8 @@ class MainActivity : Activity() {
                 }
                 "server" -> SamplerService.cycleAsync(app, "manual")
                 "health", "health_sleep", "health_exercise", "health_steps", "health_heart", "health_background" -> requestHealth()
-                "health_data" -> runOnUiThread {
+                "health_sleep_data" -> runOnUiThread { open(HealthSync.homeIntent()) }
+                "health_data", "health_workout_data" -> runOnUiThread {
                     val band = packageManager.getLaunchIntentForPackage("com.xiaomi.wearable")
                     if (band != null) open(band) else openFirst(HealthSync.settingsIntents(this@MainActivity))
                 }

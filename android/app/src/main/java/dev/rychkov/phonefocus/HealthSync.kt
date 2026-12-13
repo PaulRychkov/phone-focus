@@ -20,7 +20,10 @@ import focus.Focus
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
 import java.time.Instant
+import java.util.Date
+import java.util.Locale
 import kotlin.concurrent.thread
 import kotlin.reflect.KClass
 
@@ -28,6 +31,8 @@ object HealthSync {
     const val OPTION = "collect_health"
     private const val PROVIDER = "com.google.android.apps.healthdata"
     private const val SENT = "health_sent"
+    private const val SEEN = "health_seen"
+    private const val LOOKBACK_DAYS = 7
     private const val LOOKBACK_MS = 7L * 24 * 60 * 60 * 1000
     private const val PAGE = 500
     private const val MANAGE_PERMISSIONS = "android.health.connect.action.MANAGE_HEALTH_PERMISSIONS"
@@ -146,8 +151,53 @@ object HealthSync {
                 "Открыть", false,
             )
         }
+        val seen = seen(context)
+        if (seen != null && sleep in granted) out += sleepData(seen, steps2d > 0 || heart2d > 0)
+        if (seen != null && exercise in granted) out += workoutData(seen)
         return out
     }
+
+    private fun sleepData(seen: JSONObject, bandWrites: Boolean): Checks.Check {
+        if (seen.optInt("sleeps") > 0) {
+            return Checks.Check("health_sleep_data", "Сон с браслета", Checks.OK, "последний: ${span(seen, "sleep")}", "", false)
+        }
+        val cause = if (bandWrites) "шаги и пульс приходят, а сон Mi Fitness не передаёт" else "Mi Fitness ничего не передаёт"
+        return Checks.Check(
+            "health_sleep_data", "Сон с браслета", Checks.WARN,
+            "за $LOOKBACK_DAYS дней ни одной записи: $cause. Проверь, что сон есть в самом Mi Fitness, а в Health Connect у Mi Fitness разрешена запись сна",
+            "Открыть", false,
+        )
+    }
+
+    private fun workoutData(seen: JSONObject): Checks.Check =
+        if (seen.optInt("workouts") > 0) {
+            Checks.Check("health_workout_data", "Тренировки с браслета", Checks.OK, "последняя: ${span(seen, "workout")}", "", false)
+        } else {
+            Checks.Check("health_workout_data", "Тренировки с браслета", Checks.WARN, "за $LOOKBACK_DAYS дней ни одной записи", "Открыть", false)
+        }
+
+    private fun span(seen: JSONObject, kind: String): String {
+        val locale = Locale.getDefault()
+        val start = SimpleDateFormat("dd.MM HH:mm", locale).format(Date(seen.optLong("${kind}_start")))
+        return start + "–" + SimpleDateFormat("HH:mm", locale).format(Date(seen.optLong("${kind}_end")))
+    }
+
+    private fun seen(context: Context): JSONObject? =
+        context.getSharedPreferences(SamplerService.PREFS, Context.MODE_PRIVATE).getString(SEEN, null)
+            ?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
+
+    private fun remember(context: Context, sleeps: List<SleepSessionRecord>, workouts: List<ExerciseSessionRecord>) {
+        val seen = JSONObject().put("sleeps", sleeps.size).put("workouts", workouts.size)
+        sleeps.maxByOrNull { it.endTime }?.let {
+            seen.put("sleep_start", it.startTime.toEpochMilli()).put("sleep_end", it.endTime.toEpochMilli())
+        }
+        workouts.maxByOrNull { it.endTime }?.let {
+            seen.put("workout_start", it.startTime.toEpochMilli()).put("workout_end", it.endTime.toEpochMilli())
+        }
+        context.getSharedPreferences(SamplerService.PREFS, Context.MODE_PRIVATE).edit().putString(SEEN, seen.toString()).apply()
+    }
+
+    fun homeIntent(): Intent = Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS)
 
     fun installIntent(): Intent =
         Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$PROVIDER&url=healthconnect%3A%2F%2Fonboarding"))
@@ -181,6 +231,7 @@ object HealthSync {
                 if (exercise in granted) workouts = readAll(c, ExerciseSessionRecord::class, range)
             }
         }.exceptionOrNull()
+        if (failure == null) remember(context, sleeps, workouts)
         if (withProbe || now - lastProbeMs > PROBE_EVERY_MS) {
             lastProbe = probe(context, c, granted, now)
             lastProbeMs = now
