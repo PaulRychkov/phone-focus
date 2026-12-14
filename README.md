@@ -8,6 +8,7 @@ phone-focus records how the phone is actually used and ships it to the motivatio
 - Backfill: the first run sends the last 7 days still kept by Android; afterwards a persisted cursor sends only new events, so periods when the app was killed are recovered on the next run.
 - Media sessions: what is playing in YouTube or any player (title, channel/artist, play/pause/stop, duration, position) through a notification listener.
 - Band sleep and workouts: sleep sessions with stages and exercise sessions from Health Connect, where Mi Fitness writes the Mi Band data. The last 7 days are read on every collection; a record is sent again only when the band app changes it.
+- Body figures from Health Connect with their date and time: weight, height, body fat, lean, water and bone mass, basal metabolic rate, resting heart rate. 29 days back, or a year back when access to the history is granted. The permissions are optional.
 - Usage snapshots every 10 minutes (`phone.usage.snapshot`): per-app time for the last window and for today, launches, unlocks, current app, distracting time.
 - Both collectors are switchable in the app and enabled by default.
 - Offline-safe disk outbox with ordered resend; the server de-duplicates repeated events.
@@ -35,7 +36,7 @@ deploy/            build script, legacy relay
 
 Build steps and the local toolchain (JDK 21, Android SDK 36, NDK, Gradle 8.11, gomobile) are in [BUILD.md](BUILD.md). In short: `deploy/build-android.ps1` builds the UI, binds the Go core into `focus.aar`, assembles and signs the release APK. `infra/windows/send-apk.ps1` of the ecosystem meta repository sends a build to the owner through the Telegram bot.
 
-After installing: grant usage access, disable battery optimization, grant notification access (on Android 13+ sideloaded apps first need "Allow restricted settings" in App info), fill in server URL, token and `chat_id`, press "Save". On ColorOS also allow autostart, lock the app in recents and turn off the night battery optimization (Settings → Battery → Advanced): it closes background apps while the phone sleeps. For the band: in Mi Fitness open Profile → Third-party data → Health Connect and connect it, then press "Allow" on the band row of phone-focus and grant sleep, exercise, steps, heart rate and background reading. Steps and heart rate are only counted, to see whether the band app writes to Health Connect at all. When something is still missing, "Allow" opens the app's page in Health Connect, because Android ignores repeated permission requests after a denial. Health Connect needs Android 9 or newer (it is built into Android 14+).
+After installing: grant usage access, disable battery optimization, grant notification access (on Android 13+ sideloaded apps first need "Allow restricted settings" in App info), fill in server URL, token and `chat_id`, press "Save". On ColorOS also allow autostart, lock the app in recents and turn off the night battery optimization (Settings → Battery → Advanced): it closes background apps while the phone sleeps. For the band: in Mi Fitness open Profile → Third-party data → Health Connect and connect it, then press "Allow" on the band row of phone-focus and grant sleep, exercise, steps, heart rate, weight, height, body composition, access to past data and background reading. Steps and heart rate are only counted, to see whether the band app writes to Health Connect at all. When something is still missing, "Allow" opens the app's page in Health Connect, because Android ignores repeated permission requests after a denial. Health Connect needs Android 9 or newer (it is built into Android 14+).
 
 ## Configuration
 
@@ -46,13 +47,13 @@ After installing: grant usage access, disable battery optimization, grant notifi
 | chat_id | empty | Telegram chat the data belongs to |
 | All phone events | on | Send the full event feed with 7-day backfill |
 | What is playing | on | Record media sessions (needs notification access) |
-| Sleep and workouts | on | Read band sleep and exercise sessions from Health Connect (needs its permissions) |
+| Sleep, workouts and body figures | on | Read band sleep, exercise sessions and body figures from Health Connect (needs its permissions) |
 
 ## API
 
 All data goes to `POST {url}/ingest/v1/phone-usage` as CloudEvents 1.0 with `source: phone` and `subject: <device id>`.
 
-`phone.usage.snapshot` carries the 10-minute window and today's totals. Its `health` object is the Health Connect state from the last collection: `state`, the `sleep`, `exercise` and `background` permissions, `sleep_read`, `workouts_read`, `queued` and the last `error`; when the app is opened it also counts step and heart-rate records of the last two days (`steps_2d`, `heart_rate_2d`), lists the apps that wrote them (`origins`) and the Mi Fitness version (`band_app`), so the server can tell why no band data arrives.
+`phone.usage.snapshot` carries the 10-minute window and today's totals. Its `health` object is the Health Connect state from the last collection: `state`, the `sleep`, `exercise` and `background` permissions, the permitted `body` figures, `sleep_read`, `workouts_read`, `body_read`, `queued` and the last `error`; when the app is opened it also counts step and heart-rate records of the last two days (`steps_2d`, `heart_rate_2d`), lists the apps that wrote them (`origins`) and the Mi Fitness version (`band_app`), so the server can tell why no band data arrives.
 
 `phone.activity.events` carries up to 500 events:
 
@@ -63,14 +64,17 @@ All data goes to `POST {url}/ingest/v1/phone-usage` as CloudEvents 1.0 with `sou
 ]}
 ```
 
-Kinds: `app_resumed`, `app_paused`, `app_stopped`, `screen_on`, `screen_off`, `locked`, `unlocked`, `shutdown`, `startup`, `media`, `sleep`, `workout`.
+Kinds: `app_resumed`, `app_paused`, `app_stopped`, `screen_on`, `screen_off`, `locked`, `unlocked`, `shutdown`, `startup`, `media`, `sleep`, `workout`, `body`.
 
 Band records carry the session start in `t`, its `end`, the Health Connect `record_id` and `modified_ms`, sleep `stages` and the workout `exercise`:
 
 ```json
 {"t":"2026-12-08T18:40:00.000Z","kind":"sleep","package":"com.mi.health","label":"Mi Fitness","end":"2026-12-09T01:35:00.000Z","record_id":"8c1…","modified_ms":1796700000000,"stages":[{"start":"2026-12-08T18:40:00.000Z","end":"2026-12-08T20:00:00.000Z","stage":"deep"}]}
 {"t":"2026-12-09T02:15:00.000Z","kind":"workout","package":"com.mi.health","label":"Mi Fitness","end":"2026-12-09T03:25:00.000Z","record_id":"4f0…","modified_ms":1796710000000,"exercise":"strength_training"}
+{"t":"2026-12-09T03:01:00.000Z","kind":"body","package":"com.mi.health","label":"Mi Fitness","title":"weight","value":70.2,"record_id":"9ab…","modified_ms":1796710000000}
 ```
+
+A body figure names its measure in `title`: `weight`, `lean`, `water`, `bone` (kg), `height` (cm), `fat` (%), `bmr` (kcal a day), `resting_hr` (beats a minute).
 
 Stages are `awake`, `awake_in_bed`, `light`, `deep`, `rem`, `sleeping`, `out_of_bed`. The server replaces a stored record when the same `record_id` arrives again.
 

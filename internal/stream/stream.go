@@ -21,6 +21,7 @@ const (
 	KindMedia      = "media"
 	KindSleep      = "sleep"
 	KindWorkout    = "workout"
+	KindBody       = "body"
 
 	MaxBatchEvents = 500
 )
@@ -56,6 +57,7 @@ type Event struct {
 	ModifiedMs int64   `json:"modified_ms,omitempty"`
 	Exercise   string  `json:"exercise,omitempty"`
 	Stages     []Stage `json:"stages,omitempty"`
+	Value      float64 `json:"value,omitempty"`
 }
 
 type Stage struct {
@@ -193,6 +195,8 @@ type healthLine struct {
 	Label      string `json:"label"`
 	Title      string `json:"title"`
 	Exercise   string `json:"exercise"`
+	Measure    string `json:"measure"`
+	Value      float64 `json:"value"`
 	Stages     []struct {
 		StartMs int64  `json:"start_ms"`
 		EndMs   int64  `json:"end_ms"`
@@ -205,20 +209,27 @@ func ParseHealth(line string, describe Describer) (Event, bool) {
 	if err := json.Unmarshal([]byte(strings.TrimSpace(line)), &h); err != nil {
 		return Event{}, false
 	}
-	if (h.Kind != KindSleep && h.Kind != KindWorkout) || h.ID == "" || h.StartMs <= 0 || h.EndMs < h.StartMs {
-		return Event{}, false
-	}
 	ev := Event{
 		Millis:     h.StartMs,
 		T:          FormatMillis(h.StartMs),
 		Kind:       h.Kind,
 		Package:    strings.TrimSpace(h.Package),
-		Title:      strings.TrimSpace(h.Title),
-		DurationMs: h.EndMs - h.StartMs,
-		End:        FormatMillis(h.EndMs),
 		RecordID:   h.ID,
 		ModifiedMs: h.ModifiedMs,
-		Exercise:   strings.TrimSpace(h.Exercise),
+	}
+	switch {
+	case h.ID == "" || h.StartMs <= 0:
+		return Event{}, false
+	case h.Kind == KindBody:
+		ev.Title, ev.Value = strings.TrimSpace(h.Measure), h.Value
+		if ev.Title == "" || ev.Value <= 0 {
+			return Event{}, false
+		}
+	case h.Kind != KindSleep && h.Kind != KindWorkout || h.EndMs < h.StartMs:
+		return Event{}, false
+	default:
+		ev.Title, ev.Exercise = strings.TrimSpace(h.Title), strings.TrimSpace(h.Exercise)
+		ev.DurationMs, ev.End = h.EndMs-h.StartMs, FormatMillis(h.EndMs)
 	}
 	if ev.Package != "" && describe != nil {
 		ev.Label, _ = describe(ev.Package)
@@ -235,9 +246,17 @@ func ParseHealth(line string, describe Describer) (Event, bool) {
 	return ev, true
 }
 
+func Recorded(kind string) bool {
+	switch kind {
+	case KindMedia, KindSleep, KindWorkout, KindBody:
+		return true
+	}
+	return false
+}
+
 func Latest(events []Event, current int64) int64 {
 	for _, ev := range events {
-		if ev.Kind != KindMedia && ev.Kind != KindSleep && ev.Kind != KindWorkout && ev.Millis > current {
+		if !Recorded(ev.Kind) && ev.Millis > current {
 			current = ev.Millis
 		}
 	}

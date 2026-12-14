@@ -189,15 +189,15 @@ function CollectCard({ status, onChanged }: { status: Status; onChanged: () => v
           </p>
         )}
         <OptionRow
-          title="Сон и тренировки с браслета"
-          hint="Из Health Connect: туда их пишет Mi Fitness. Точное время сна с фазами и каждой тренировки, 7 дней назад. Шаги и пульс читаются только для проверки, что браслет вообще пишет в Health Connect."
+          title="Сон, тренировки и показатели тела"
+          hint="Из Health Connect: туда их пишет Mi Fitness. Точное время сна с фазами и каждой тренировки, 7 дней назад; вес, рост, жир и другие показатели тела с датой и временем. Шаги и пульс читаются только для проверки, что браслет вообще пишет в Health Connect."
           checked={status.collectHealth}
           onChange={(v) => set('health', v)}
         />
         {status.collectHealth && (
           <p className="py-3 text-sm text-muted">
-            В Mi Fitness: «Профиль» → «Сторонние данные» → Health Connect → «Подключить» и разрешить запись сна и
-            тренировок.
+            В Mi Fitness: «Профиль» → «Сторонние данные» → Health Connect → «Подключить» и разрешить запись сна,
+            тренировок, веса и роста.
           </p>
         )}
       </div>

@@ -8,11 +8,19 @@ import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.HealthConnectFeatures
 import androidx.health.connect.client.PermissionController
 import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.records.BasalMetabolicRateRecord
+import androidx.health.connect.client.records.BodyFatRecord
+import androidx.health.connect.client.records.BodyWaterMassRecord
+import androidx.health.connect.client.records.BoneMassRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
 import androidx.health.connect.client.records.HeartRateRecord
+import androidx.health.connect.client.records.HeightRecord
+import androidx.health.connect.client.records.LeanBodyMassRecord
 import androidx.health.connect.client.records.Record
+import androidx.health.connect.client.records.RestingHeartRateRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.StepsRecord
+import androidx.health.connect.client.records.WeightRecord
 import androidx.health.connect.client.records.metadata.Metadata
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
@@ -21,6 +29,7 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
+import java.time.Duration
 import java.time.Instant
 import java.util.Date
 import java.util.Locale
@@ -34,6 +43,8 @@ object HealthSync {
     private const val SEEN = "health_seen"
     private const val LOOKBACK_DAYS = 7
     private const val LOOKBACK_MS = 7L * 24 * 60 * 60 * 1000
+    private const val BODY_LOOKBACK_DAYS = 29L
+    private const val BODY_HISTORY_DAYS = 365L
     private const val PAGE = 500
     private const val MANAGE_PERMISSIONS = "android.health.connect.action.MANAGE_HEALTH_PERMISSIONS"
     private const val PROBE_MS = 2L * 24 * 60 * 60 * 1000
@@ -44,6 +55,32 @@ object HealthSync {
     private val steps = HealthPermission.getReadPermission(StepsRecord::class)
     private val heartRate = HealthPermission.getReadPermission(HeartRateRecord::class)
     private val data = setOf(sleep, exercise, steps, heartRate)
+
+    private class Figure(val time: Instant, val value: Double, val metadata: Metadata)
+
+    private class Measure<T : Record>(
+        val name: String,
+        val title: String,
+        val unit: String,
+        private val type: KClass<T>,
+        private val read: (T) -> Figure,
+    ) {
+        val permission = HealthPermission.getReadPermission(type)
+
+        suspend fun found(c: HealthConnectClient, range: TimeRangeFilter): List<Figure> = readAll(c, type, range).map(read)
+    }
+
+    private val body = listOf(
+        Measure("weight", "вес", "кг", WeightRecord::class) { Figure(it.time, it.weight.inKilograms, it.metadata) },
+        Measure("height", "рост", "см", HeightRecord::class) { Figure(it.time, it.height.inMeters * 100, it.metadata) },
+        Measure("fat", "жир", "%", BodyFatRecord::class) { Figure(it.time, it.percentage.value, it.metadata) },
+        Measure("lean", "сухая масса", "кг", LeanBodyMassRecord::class) { Figure(it.time, it.mass.inKilograms, it.metadata) },
+        Measure("water", "вода", "кг", BodyWaterMassRecord::class) { Figure(it.time, it.mass.inKilograms, it.metadata) },
+        Measure("bone", "кости", "кг", BoneMassRecord::class) { Figure(it.time, it.mass.inKilograms, it.metadata) },
+        Measure("bmr", "основной обмен", "ккал", BasalMetabolicRateRecord::class) { Figure(it.time, it.basalMetabolicRate.inKilocaloriesPerDay, it.metadata) },
+        Measure("resting_hr", "пульс покоя", "уд/мин", RestingHeartRateRecord::class) { Figure(it.time, it.beatsPerMinute.toDouble(), it.metadata) },
+    )
+    private val bodyPermissions = body.map { it.permission }.toSet()
 
     @Volatile
     private var lastProbe = JSONObject()
@@ -64,17 +101,23 @@ object HealthSync {
 
     private fun client(context: Context) = HealthConnectClient.getOrCreate(context)
 
-    private fun backgroundSupported(context: Context): Boolean = runCatching {
-        client(context).features.getFeatureStatus(HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND) ==
-            HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
+    private fun supported(context: Context, feature: Int): Boolean = runCatching {
+        client(context).features.getFeatureStatus(feature) == HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
     }.getOrDefault(false)
 
-    fun wanted(context: Context): Set<String> =
-        if (available(context) && backgroundSupported(context)) {
-            data + HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
-        } else {
-            data
+    private fun backgroundSupported(context: Context) =
+        supported(context, HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND)
+
+    fun wanted(context: Context): Set<String> {
+        val out = (data + bodyPermissions).toMutableSet()
+        if (available(context)) {
+            if (backgroundSupported(context)) out += HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
+            if (supported(context, HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_HISTORY)) {
+                out += HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY
+            }
         }
+        return out
+    }
 
     fun granted(context: Context): Set<String> {
         if (!available(context)) return emptySet()
@@ -84,6 +127,10 @@ object HealthSync {
     }
 
     fun dataGranted(granted: Set<String>) = granted.containsAll(data)
+
+    fun missing(context: Context): Set<String> = wanted(context) - granted(context)
+
+    fun everythingAsked(context: Context): Boolean = missing(context).isEmpty()
 
     fun backgroundGranted(context: Context, granted: Set<String>) =
         !backgroundSupported(context) || HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND in granted
@@ -131,6 +178,7 @@ object HealthSync {
             perm("health_exercise", "Health Connect: тренировки", exercise, true, "тренировок в отчёте не будет"),
             perm("health_steps", "Health Connect: шаги", steps, false, "не проверить, пишет ли браслет"),
             perm("health_heart", "Health Connect: пульс", heartRate, false, "не проверить, пишет ли браслет"),
+            bodyPermission(granted),
         )
         out += if (backgroundSupported(context)) {
             perm(
@@ -154,7 +202,31 @@ object HealthSync {
         val seen = seen(context)
         if (seen != null && sleep in granted) out += sleepData(seen, steps2d > 0 || heart2d > 0)
         if (seen != null && exercise in granted) out += workoutData(seen)
+        if (seen != null && seen.has("body") && bodyPermissions.any { it in granted }) out += bodyData(seen)
         return out
+    }
+
+    private fun bodyPermission(granted: Set<String>): Checks.Check {
+        val missing = body.filter { it.permission !in granted }
+        return Checks.Check(
+            "health_body", "Health Connect: вес, рост, состав тела",
+            if (missing.isEmpty()) Checks.OK else Checks.WARN,
+            if (missing.isEmpty()) "разрешено"
+            else "нет разрешения: ${missing.joinToString(", ") { it.title }} — питание и спорт считаются без этих данных",
+            "Разрешить", false,
+        )
+    }
+
+    private fun bodyData(seen: JSONObject): Checks.Check {
+        val found = seen.optString("body")
+        return if (found.isNotEmpty()) {
+            Checks.Check("health_body_data", "Показатели тела", Checks.OK, "последние: $found", "", false)
+        } else {
+            Checks.Check(
+                "health_body_data", "Показатели тела", Checks.WARN,
+                "в Health Connect нет ни веса, ни роста: внеси вес в Mi Fitness или напиши его боту", "Открыть", false,
+            )
+        }
     }
 
     private fun sleepData(seen: JSONObject, bandWrites: Boolean): Checks.Check {
@@ -186,8 +258,14 @@ object HealthSync {
         context.getSharedPreferences(SamplerService.PREFS, Context.MODE_PRIVATE).getString(SEEN, null)
             ?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
 
-    private fun remember(context: Context, sleeps: List<SleepSessionRecord>, workouts: List<ExerciseSessionRecord>) {
-        val seen = JSONObject().put("sleeps", sleeps.size).put("workouts", workouts.size)
+    private fun latest(figures: Map<Measure<*>, List<Figure>>): String =
+        figures.mapNotNull { (m, found) -> found.maxByOrNull { it.time }?.let { m to it } }.joinToString(", ") { (m, f) ->
+            val value = String.format(Locale.getDefault(), "%.1f", f.value).removeSuffix(",0").removeSuffix(".0")
+            "${m.title} $value ${m.unit} (${SimpleDateFormat("dd.MM", Locale.getDefault()).format(Date(f.time.toEpochMilli()))})"
+        }
+
+    private fun remember(context: Context, sleeps: List<SleepSessionRecord>, workouts: List<ExerciseSessionRecord>, figures: Map<Measure<*>, List<Figure>>) {
+        val seen = JSONObject().put("sleeps", sleeps.size).put("workouts", workouts.size).put("body", latest(figures))
         sleeps.maxByOrNull { it.endTime }?.let {
             seen.put("sleep_start", it.startTime.toEpochMilli()).put("sleep_end", it.endTime.toEpochMilli())
         }
@@ -213,30 +291,36 @@ object HealthSync {
     @Synchronized
     fun collect(context: Context, now: Long, withProbe: Boolean = false): Int {
         if (!enabled(context) || !available(context)) {
-            report(context, emptySet(), 0, 0, 0, "")
+            report(context, emptySet(), 0, 0, 0, 0, "")
             return 0
         }
         val granted = granted(context)
-        if (sleep !in granted && exercise !in granted) {
-            report(context, granted, 0, 0, 0, "")
+        val measures = body.filter { it.permission in granted }
+        if (sleep !in granted && exercise !in granted && measures.isEmpty()) {
+            report(context, granted, 0, 0, 0, 0, "")
             return 0
         }
         val c = client(context)
         val range = TimeRangeFilter.between(Instant.ofEpochMilli(now - LOOKBACK_MS), Instant.ofEpochMilli(now))
         var sleeps = emptyList<SleepSessionRecord>()
         var workouts = emptyList<ExerciseSessionRecord>()
+        val figures = LinkedHashMap<Measure<*>, List<Figure>>()
         val failure = runCatching {
             runBlocking {
                 if (sleep in granted) sleeps = readAll(c, SleepSessionRecord::class, range)
                 if (exercise in granted) workouts = readAll(c, ExerciseSessionRecord::class, range)
+                val since = Instant.ofEpochMilli(now).minus(Duration.ofDays(bodyDays(granted)))
+                for (m in measures) figures[m] = m.found(c, TimeRangeFilter.between(since, Instant.ofEpochMilli(now)))
             }
         }.exceptionOrNull()
-        if (failure == null) remember(context, sleeps, workouts)
+        if (failure == null) remember(context, sleeps, workouts, figures)
         if (withProbe || now - lastProbeMs > PROBE_EVERY_MS) {
             lastProbe = probe(context, c, granted, now)
             lastProbeMs = now
         }
-        val lines = sleeps.map { sleepLine(context, it) } + workouts.map { workoutLine(context, it) }
+        val lines = sleeps.map { sleepLine(context, it) } + workouts.map { workoutLine(context, it) } +
+            figures.flatMap { (m, found) -> found.map { bodyLine(context, m, it) } }
+        val bodyRead = figures.values.sumOf { it.size }
         var rejected = 0
         val prefs = context.getSharedPreferences(SamplerService.PREFS, Context.MODE_PRIVATE)
         val sent = runCatching { JSONObject(prefs.getString(SENT, "{}") ?: "{}") }.getOrDefault(JSONObject())
@@ -257,29 +341,31 @@ object HealthSync {
         prefs.edit().putString(SENT, keep.toString()).apply()
         val error = failure?.let { "${it.javaClass.simpleName}: ${it.message ?: ""}" }
             ?: if (rejected > 0) "rejected $rejected records" else ""
-        report(context, granted, sleeps.size, workouts.size, queued, error)
+        report(context, granted, sleeps.size, workouts.size, bodyRead, queued, error)
         when {
             error.isNotEmpty() -> Focus.log(
                 "error", "health",
-                "Health Connect: прочитано снов ${sleeps.size}, тренировок ${workouts.size}, новых $queued; ошибка: $error",
+                "Health Connect: прочитано снов ${sleeps.size}, тренировок ${workouts.size}, показателей тела $bodyRead, новых $queued; ошибка: $error",
             )
             queued > 0 -> Focus.log(
                 "info", "health",
-                "Health Connect: прочитано снов ${sleeps.size}, тренировок ${workouts.size}, новых $queued",
+                "Health Connect: прочитано снов ${sleeps.size}, тренировок ${workouts.size}, показателей тела $bodyRead, новых $queued",
             )
         }
         return queued
     }
 
-    private fun report(context: Context, granted: Set<String>, sleepRead: Int, workoutsRead: Int, queued: Int, error: String) {
+    private fun report(context: Context, granted: Set<String>, sleepRead: Int, workoutsRead: Int, bodyRead: Int, queued: Int, error: String) {
         val status = JSONObject()
             .put("enabled", enabled(context))
             .put("state", state(context))
             .put("sleep", sleep in granted)
             .put("exercise", exercise in granted)
+            .put("body", JSONArray(body.filter { it.permission in granted }.map { it.name }))
             .put("background", granted.isNotEmpty() && backgroundGranted(context, granted))
             .put("sleep_read", sleepRead)
             .put("workouts_read", workoutsRead)
+            .put("body_read", bodyRead)
             .put("queued", queued)
             .put("error", error.take(300))
             .put("checked_at", Instant.now().toString())
@@ -352,6 +438,22 @@ object HealthSync {
         val json = base(context, "workout", r.metadata, r.startTime, r.endTime, r.title)
             .put("exercise", exerciseName(r.exerciseType))
         return Line(r.metadata.id, r.metadata.lastModifiedTime.toEpochMilli(), json.toString())
+    }
+
+    private fun bodyDays(granted: Set<String>) =
+        if (HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY in granted) BODY_HISTORY_DAYS else BODY_LOOKBACK_DAYS
+
+    private fun bodyLine(context: Context, m: Measure<*>, f: Figure): Line {
+        val json = JSONObject()
+            .put("kind", "body")
+            .put("id", f.metadata.id)
+            .put("start_ms", f.time.toEpochMilli())
+            .put("modified_ms", f.metadata.lastModifiedTime.toEpochMilli())
+            .put("package", f.metadata.dataOrigin.packageName)
+            .put("label", appLabel(context, f.metadata.dataOrigin.packageName))
+            .put("measure", m.name)
+            .put("value", Math.round(f.value * 100) / 100.0)
+        return Line(f.metadata.id, f.metadata.lastModifiedTime.toEpochMilli(), json.toString())
     }
 
     private fun base(context: Context, kind: String, metadata: Metadata, start: Instant, end: Instant, title: String?): JSONObject {

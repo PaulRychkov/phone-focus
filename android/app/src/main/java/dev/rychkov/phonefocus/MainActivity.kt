@@ -22,6 +22,7 @@ import kotlin.concurrent.thread
 class MainActivity : Activity() {
 
     private lateinit var web: WebView
+    private var healthBefore = 0
 
     companion object {
         private const val REQUEST_HEALTH = 2
@@ -88,11 +89,19 @@ class MainActivity : Activity() {
     @Deprecated("Activity result of the Health Connect permission screen")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_HEALTH) {
-            if (!HealthSync.complete(this)) openFirst(HealthSync.settingsIntents(this))
-            HealthSync.collectAsync(applicationContext)
-            refreshPage()
-        }
+        if (requestCode == REQUEST_HEALTH) healthAnswered()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_HEALTH) healthAnswered()
+    }
+
+    private fun healthAnswered() {
+        val nothingNew = HealthSync.granted(this).size == healthBefore && !HealthSync.everythingAsked(this)
+        if (nothingNew || !HealthSync.complete(this)) openFirst(HealthSync.settingsIntents(this))
+        HealthSync.collectAsync(applicationContext)
+        refreshPage()
     }
 
     private fun refreshPage() {
@@ -117,17 +126,24 @@ class MainActivity : Activity() {
         runOnUiThread {
             if (HealthSync.state(this) == "available") {
                 val settings = HealthSync.settingsIntents(this)
-                if (HealthSync.dataGranted(HealthSync.granted(this))) {
+                if (HealthSync.everythingAsked(this)) {
                     openFirst(settings)
                 } else {
-                    runCatching {
-                        @Suppress("DEPRECATION")
-                        startActivityForResult(HealthSync.permissionIntent(this), REQUEST_HEALTH)
-                    }.onFailure { openFirst(settings) }
+                    healthBefore = HealthSync.granted(this).size
+                    runCatching { askHealth() }.onFailure { openFirst(settings) }
                 }
             } else {
                 open(HealthSync.installIntent())
             }
+        }
+    }
+
+    private fun askHealth() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            requestPermissions(HealthSync.missing(this).toTypedArray(), REQUEST_HEALTH)
+        } else {
+            @Suppress("DEPRECATION")
+            startActivityForResult(HealthSync.permissionIntent(this), REQUEST_HEALTH)
         }
     }
 
@@ -198,9 +214,9 @@ class MainActivity : Activity() {
                     Lifecycle.turnOn(app)
                 }
                 "server" -> SamplerService.cycleAsync(app, "manual")
-                "health", "health_sleep", "health_exercise", "health_steps", "health_heart", "health_background" -> requestHealth()
+                "health", "health_sleep", "health_exercise", "health_steps", "health_heart", "health_body", "health_background" -> requestHealth()
                 "health_sleep_data" -> runOnUiThread { open(HealthSync.homeIntent()) }
-                "health_data", "health_workout_data" -> runOnUiThread {
+                "health_data", "health_workout_data", "health_body_data" -> runOnUiThread {
                     val band = packageManager.getLaunchIntentForPackage("com.xiaomi.wearable")
                     if (band != null) open(band) else openFirst(HealthSync.settingsIntents(this@MainActivity))
                 }

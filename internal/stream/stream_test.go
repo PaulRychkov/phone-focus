@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -111,11 +112,25 @@ func TestParseHealthSleepWithStages(t *testing.T) {
 	}
 }
 
+func TestParseHealthBodyFigure(t *testing.T) {
+	line := `{"kind":"body","id":"w-1","start_ms":1765314000000,"modified_ms":1765340000000,"package":"com.mi.health","label":"Mi Fitness","measure":"weight","value":69.1}`
+	ev, ok := ParseHealth(line, nil)
+	if !ok {
+		t.Fatal("body line not parsed")
+	}
+	want := Event{Millis: 1765314000000, T: FormatMillis(1765314000000), Kind: KindBody, Package: "com.mi.health", Label: "Mi Fitness", Title: "weight", Value: 69.1, RecordID: "w-1", ModifiedMs: 1765340000000}
+	if !reflect.DeepEqual(ev, want) {
+		t.Fatalf("body event %+v, want %+v", ev, want)
+	}
+}
+
 func TestParseHealthRejectsBrokenRecords(t *testing.T) {
 	for _, line := range []string{
 		`{"kind":"steps","id":"x","start_ms":1,"end_ms":2}`,
 		`{"kind":"workout","start_ms":1,"end_ms":2}`,
 		`{"kind":"workout","id":"x","start_ms":5,"end_ms":2}`,
+		`{"kind":"body","id":"x","start_ms":5,"measure":"weight"}`,
+		`{"kind":"body","id":"x","start_ms":5,"value":70}`,
 		`not json`,
 	} {
 		if _, ok := ParseHealth(line, nil); ok {
@@ -125,7 +140,7 @@ func TestParseHealthRejectsBrokenRecords(t *testing.T) {
 }
 
 func TestLatestIgnoresHealth(t *testing.T) {
-	events := []Event{{Millis: 10, Kind: KindAppResumed}, {Millis: 99, Kind: KindSleep}, {Millis: 98, Kind: KindWorkout}}
+	events := []Event{{Millis: 10, Kind: KindAppResumed}, {Millis: 99, Kind: KindSleep}, {Millis: 98, Kind: KindWorkout}, {Millis: 97, Kind: KindBody}}
 	if got := Latest(events, 0); got != 10 {
 		t.Fatalf("cursor %d, want 10", got)
 	}

@@ -309,7 +309,7 @@ func RecordHealth(line string) error {
 	mu.Lock()
 	defer mu.Unlock()
 	if _, ok := stream.ParseHealth(line, nil); !ok {
-		return fmt.Errorf("запись сна или тренировки не разобрана")
+		return fmt.Errorf("запись Health Connect не разобрана")
 	}
 	return appendLine(healthPath, line, "журнал сна и тренировок")
 }
@@ -394,15 +394,14 @@ func Collect(rawEvents string, appInfoJSON string, timezone string, nowMillis in
 		return 0, err
 	}
 	if len(all) > 0 {
-		logLocked(worklog.LevelInfo, "collect", fmt.Sprintf("лента: событий %d (экран и приложения %d, медиа %d, сон %d, тренировки %d), пачек %d",
-			len(all), counts["events"], counts["media"], counts[stream.KindSleep], counts[stream.KindWorkout], len(batches)))
+		logLocked(worklog.LevelInfo, "collect", fmt.Sprintf("лента: событий %d (экран и приложения %d, медиа %d, сон %d, тренировки %d, тело %d), пачек %d",
+			len(all), counts["events"], counts["media"], counts[stream.KindSleep], counts[stream.KindWorkout], counts[stream.KindBody], len(batches)))
 	}
 	return len(all), nil
 }
 
 func collectedKind(kind string) string {
-	switch kind {
-	case stream.KindMedia, stream.KindSleep, stream.KindWorkout:
+	if stream.Recorded(kind) {
 		return kind
 	}
 	return "events"
