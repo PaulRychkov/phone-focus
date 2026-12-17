@@ -1,24 +1,73 @@
-/** @type {import('tailwindcss').Config} */
+const palette = {
+  ink: '#1E293B',
+  muted: '#64748B',
+  subtle: '#475569',
+  canvas: '#F8FAFC',
+  surface: '#FFFFFF',
+  accent: '#007D9C',
+  bright: '#00ADD8',
+  light: '#5DC9E2',
+  tint: '#E6F7FB',
+  'tint-pressed': '#DBF4FA',
+  success: '#10B981',
+  danger: '#EF4444',
+  hairline: '#E2E8F0',
+  fill: '#F1F5F9',
+  scrim: 'rgba(30, 41, 59, 0.4)',
+}
+
+const easing = 'cubic-bezier(0.2, 0, 0, 1)'
+
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
   theme: {
+    colors: { transparent: 'transparent', current: 'currentColor', ...palette },
+    spacing: {
+      0: '0px',
+      px: '1px',
+      0.5: '2px',
+      1: '4px',
+      1.5: '6px',
+      2: '8px',
+      3: '12px',
+      4: '16px',
+      5: '20px',
+      6: '24px',
+      8: '32px',
+      10: '40px',
+      12: '48px',
+      14: '56px',
+      16: '64px',
+      18: '72px',
+    },
+    fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+    fontSize: {
+      title: ['1.25rem', { lineHeight: '1.4', fontWeight: '600' }],
+      figure: ['1.75rem', { lineHeight: '1.2857', fontWeight: '600' }],
+      section: ['1rem', { lineHeight: '1.5', fontWeight: '600' }],
+      body: ['1rem', { lineHeight: '1.5' }],
+      secondary: ['0.875rem', { lineHeight: '1.4286' }],
+      caption: ['0.75rem', { lineHeight: '1.3333' }],
+    },
+    borderRadius: { none: '0px', control: '12px', dialog: '16px', sheet: '24px', full: '9999px' },
+    borderColor: ({ theme }) => ({ ...theme('colors'), DEFAULT: palette.hairline }),
+    boxShadow: {
+      none: 'none',
+      floating: '0 1px 2px rgba(30, 41, 59, 0.06), 0 8px 24px rgba(30, 41, 59, 0.12)',
+    },
+    transitionDuration: { DEFAULT: '150ms', press: '100ms', fade: '150ms', expand: '200ms', sheet: '300ms' },
+    transitionTimingFunction: { DEFAULT: easing, standard: easing },
     extend: {
-      colors: {
-        primary: '#00ADD8',
-        'primary-dark': '#007D9C',
-        'primary-light': '#5DC9E2',
-        surface: '#FFFFFF',
-        canvas: '#F8FAFC',
-        ink: '#1E293B',
-        muted: '#64748B',
-        success: '#10B981',
-        danger: '#EF4444',
+      keyframes: {
+        pageIn: { from: { opacity: '0', transform: 'translateX(24px)' }, to: { opacity: '1', transform: 'none' } },
+        dialogIn: { from: { opacity: '0', transform: 'translateY(8px)' }, to: { opacity: '1', transform: 'none' } },
+        fadeIn: { from: { opacity: '0' }, to: { opacity: '1' } },
       },
-      borderRadius: {
-        card: '12px',
-      },
-      fontFamily: {
-        sans: ['Inter', 'system-ui', 'sans-serif'],
+      animation: {
+        'page-in': `pageIn 300ms ${easing}`,
+        'dialog-in': `dialogIn 200ms ${easing}`,
+        'fade-in': `fadeIn 150ms ${easing}`,
+        'skeleton-in': `fadeIn 150ms ${easing} 400ms both`,
       },
     },
   },

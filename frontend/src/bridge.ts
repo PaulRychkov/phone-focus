@@ -2,8 +2,7 @@ export interface Status {
   version?: string
   usageAccess: boolean
   batteryFree: boolean
-  mode: 'on' | 'collect' | 'off'
-  selfRestore: boolean
+  on: boolean
   url: string
   token: string
   chat: string
@@ -65,12 +64,16 @@ export interface Delivery {
   last_heartbeat_error?: string
 }
 
+export type LogLevel = 'info' | 'warn' | 'error'
+
 export interface LogEntry {
   t: string
-  level: 'info' | 'warn' | 'error'
+  level: LogLevel
   area: string
   msg: string
 }
+
+export type CollectOption = 'events' | 'media' | 'health'
 
 interface BridgeApi {
   checks(): string
@@ -82,14 +85,8 @@ interface BridgeApi {
   snapshot(): string
   sampleNow(): void
   save(url: string, token: string, chat: string): void
-  setSelfRestore(on: boolean): void
-  closeApp(): void
   turnOff(): void
-  exitApp(): void
   setOption(name: string, value: boolean): void
-  openUsageAccess(): void
-  openNotificationAccess(): void
-  requestHealth(): void
   openAppDetails(): void
   openBattery(): void
 }
@@ -98,15 +95,14 @@ declare global {
   interface Window {
     Bridge?: BridgeApi
     refresh?: () => void
-    askClose?: () => void
+    handleBack?: () => boolean
   }
 }
 
-const fallback: Status = {
+export const fallbackStatus: Status = {
   usageAccess: false,
   batteryFree: false,
-  mode: 'off',
-  selfRestore: true,
+  on: false,
   url: '',
   token: '',
   chat: '',
@@ -118,95 +114,35 @@ const fallback: Status = {
   healthGranted: false,
   healthBackground: false,
   eventsCursor: 0,
-  summary: 'Приложение открыто вне телефона — данных нет',
+  summary: '',
   pending: 0,
 }
 
-export function readStatus(): Status {
-  if (!window.Bridge) return fallback
+function parse<T>(read: (bridge: BridgeApi) => string, empty: T): T {
+  const bridge = window.Bridge
+  if (!bridge) return empty
   try {
-    return JSON.parse(window.Bridge.status()) as Status
-  } catch {
-    return fallback
-  }
-}
-
-export function readSnapshot(): Snapshot | null {
-  if (!window.Bridge) return null
-  try {
-    const raw = window.Bridge.snapshot()
-    if (!raw) return null
-    return JSON.parse(raw) as Snapshot
-  } catch {
-    return null
-  }
-}
-
-function parse<T>(read: () => string, empty: T): T {
-  try {
-    const raw = read()
+    const raw = read(bridge)
     return raw ? (JSON.parse(raw) as T) : empty
   } catch {
     return empty
   }
 }
 
-export function readChecks(): Check[] {
-  const b = window.Bridge
-  if (!b) return []
-  return parse<Check[]>(() => b.checks(), [])
-}
-
-export function readDelivery(): Delivery | null {
-  const b = window.Bridge
-  if (!b) return null
-  return parse<Delivery | null>(() => b.delivery(), null)
-}
-
-export function readLog(limit: number, minLevel: string): LogEntry[] {
-  const b = window.Bridge
-  if (!b) return []
-  return parse<LogEntry[]>(() => b.log(limit, minLevel), [])
-}
-
-export function formatAgo(ms?: number): string {
-  if (!ms) return 'ни разу'
-  const diff = Math.max(0, Date.now() - ms)
-  const min = Math.round(diff / 60000)
-  if (min < 1) return 'только что'
-  if (min < 60) return `${min} мин назад`
-  const h = Math.floor(min / 60)
-  if (h < 24) return `${h} ч ${min % 60} мин назад`
-  return `${Math.floor(h / 24)} дн назад`
-}
-
-export function formatClock(value: string | number): string {
-  const d = new Date(value)
-  if (Number.isNaN(d.getTime())) return ''
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${pad(d.getDate())}.${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
-}
-
-export function formatDuration(seconds: number): string {
-  const total = Math.max(0, Math.round(seconds))
-  const h = Math.floor(total / 3600)
-  const m = Math.floor((total % 3600) / 60)
-  if (h > 0) return `${h} ч ${m} мин`
-  if (m > 0) return `${m} мин`
-  return `${total} с`
-}
+export const hasBridge = () => window.Bridge !== undefined
+export const readStatus = () => parse<Status>((b) => b.status(), fallbackStatus)
+export const readSnapshot = () => parse<Snapshot | null>((b) => b.snapshot(), null)
+export const readChecks = () => parse<Check[]>((b) => b.checks(), [])
+export const readDelivery = () => parse<Delivery | null>((b) => b.delivery(), null)
+export const readLog = (limit: number, minLevel: 'info' | 'warn') =>
+  parse<LogEntry[]>((b) => b.log(limit, minLevel), [])
 
 export const bridge = {
   save: (url: string, token: string, chat: string) => window.Bridge?.save(url, token, chat),
-  setSelfRestore: (on: boolean) => window.Bridge?.setSelfRestore(on),
-  closeApp: () => window.Bridge?.closeApp(),
   turnOff: () => window.Bridge?.turnOff(),
-  exitApp: () => window.Bridge?.exitApp(),
   sampleNow: () => window.Bridge?.sampleNow(),
-  setOption: (name: 'events' | 'media' | 'health', value: boolean) => window.Bridge?.setOption(name, value),
-  openUsageAccess: () => window.Bridge?.openUsageAccess(),
-  openNotificationAccess: () => window.Bridge?.openNotificationAccess(),
-  requestHealth: () => window.Bridge?.requestHealth(),
+  sendNow: () => window.Bridge?.openCheck('server'),
+  setOption: (name: CollectOption, value: boolean) => window.Bridge?.setOption(name, value),
   openAppDetails: () => window.Bridge?.openAppDetails(),
   openBattery: () => window.Bridge?.openBattery(),
   openCheck: (id: string) => window.Bridge?.openCheck(id),

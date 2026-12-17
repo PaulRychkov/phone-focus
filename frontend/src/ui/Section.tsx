@@ -1,0 +1,29 @@
+import { useId, type ReactNode } from 'react'
+
+interface SectionProps {
+  title: string
+  count?: number
+  leading?: ReactNode
+  action?: ReactNode
+  list?: boolean
+  children: ReactNode
+}
+
+export function Section({ title, count, leading, action, list = true, children }: SectionProps) {
+  const id = useId()
+  return (
+    <section aria-labelledby={id} className="mt-6">
+      <div className="flex items-center justify-between gap-2 px-4 pb-1">
+        <h2 id={id} className="flex min-w-0 items-center gap-2 text-section">
+          {leading}
+          <span className="min-w-0 break-words">
+            {title}
+            {count !== undefined && <span className="font-normal text-muted"> · {count}</span>}
+          </span>
+        </h2>
+        {action}
+      </div>
+      {list ? <div role="list">{children}</div> : children}
+    </section>
+  )
+}

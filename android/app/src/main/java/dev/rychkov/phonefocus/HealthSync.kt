@@ -149,7 +149,6 @@ object HealthSync {
         return dataGranted(granted) && backgroundGranted(context, granted)
     }
 
-    /** Live state of Health Connect and of every permission the app reads with, for [Checks]. */
     fun checks(context: Context): List<Checks.Check> {
         val st = state(context)
         if (st != "available") {

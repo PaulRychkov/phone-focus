@@ -1,0 +1,146 @@
+package dev.rychkov.phonefocus
+
+import android.annotation.TargetApi
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
+import android.app.ApplicationStartInfo
+import android.content.Context
+import android.os.Build
+import focus.Focus
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.time.Instant
+import java.util.Date
+import java.util.Locale
+
+object Exits {
+    private const val SEEN = "exit_seen_ms"
+    private const val FORCED = "force_stopped_ms"
+    private const val CLOSED = "task_closed_ms"
+    private const val OPENED = "opened_ms"
+    private const val SURVIVED = "close_survived_ms"
+    private const val KEPT = 8
+    private const val TEXT_LIMIT = 200
+    private const val SURVIVAL_MS = 3L * 60 * 1000
+
+    private enum class Comeback { NOT_STOPPED, BY_ITSELF, OPENED }
+
+    @TargetApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
+    private val openedByPerson = setOf(
+        ApplicationStartInfo.START_REASON_LAUNCHER,
+        ApplicationStartInfo.START_REASON_LAUNCHER_RECENTS,
+        ApplicationStartInfo.START_REASON_START_ACTIVITY,
+    )
+
+    private fun prefs(context: Context) = context.getSharedPreferences(SamplerService.PREFS, Context.MODE_PRIVATE)
+
+    fun note(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        runCatching {
+            val saved = prefs(context)
+            val seen = saved.getLong(SEEN, 0L)
+            val fresh = records(context).filter { it.timestamp > seen }.sortedBy { it.timestamp }
+            for (exit in fresh) Focus.log("warn", "exit", "${moment(exit.timestamp)} приложение остановлено: ${text(exit)}")
+            val last = fresh.lastOrNull() ?: return
+            val edit = saved.edit().putLong(SEEN, last.timestamp)
+            when (startAfterForceStop(context)) {
+                Comeback.BY_ITSELF -> {
+                    edit.putLong(SURVIVED, last.timestamp)
+                    Focus.log("warn", "exit", "${moment(last.timestamp)} телефон остановил приложение целиком, оно вернулось само")
+                }
+                Comeback.OPENED -> {
+                    edit.putLong(FORCED, last.timestamp)
+                    Focus.log("error", "exit", "${moment(last.timestamp)} телефон остановил приложение целиком, и сбор стоял, пока его не открыли")
+                }
+                Comeback.NOT_STOPPED -> Unit
+            }
+            edit.apply()
+        }
+    }
+
+    fun opened(context: Context) {
+        prefs(context).edit().putLong(OPENED, System.currentTimeMillis()).apply()
+    }
+
+    fun closed(context: Context) {
+        prefs(context).edit().putLong(CLOSED, System.currentTimeMillis()).commit()
+    }
+
+    fun noteSurvival(context: Context, now: Long) {
+        val saved = prefs(context)
+        val closed = saved.getLong(CLOSED, 0L)
+        if (closed == 0L || saved.getLong(SURVIVED, 0L) >= closed) return
+        if (now - closed < SURVIVAL_MS || saved.getLong(OPENED, 0L) >= closed) return
+        saved.edit().putLong(SURVIVED, closed).apply()
+        Focus.log("info", "exit", "закрытие ${moment(closed)} сбор не остановило")
+    }
+
+    fun forceStoppedAt(context: Context): Long = prefs(context).getLong(FORCED, 0L)
+
+    fun survivedAt(context: Context): Long = prefs(context).getLong(SURVIVED, 0L)
+
+    fun json(context: Context): JSONArray {
+        val out = JSONArray()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return out
+        runCatching {
+            for (exit in records(context).take(KEPT)) {
+                out.put(
+                    JSONObject()
+                        .put("at", Instant.ofEpochMilli(exit.timestamp).toString())
+                        .put("reason", reason(exit.reason))
+                        .put("text", text(exit))
+                        .put("importance", exit.importance),
+                )
+            }
+        }
+        return out
+    }
+
+    @TargetApi(Build.VERSION_CODES.R)
+    private fun records(context: Context): List<ApplicationExitInfo> =
+        context.getSystemService(ActivityManager::class.java)
+            .getHistoricalProcessExitReasons(context.packageName, 0, 0)
+            .filter { it.processName == context.packageName }
+
+    private fun startAfterForceStop(context: Context): Comeback {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return Comeback.NOT_STOPPED
+        val start = context.getSystemService(ActivityManager::class.java)
+            .getHistoricalProcessStartReasons(1)
+            .firstOrNull() ?: return Comeback.NOT_STOPPED
+        return when {
+            !start.wasForceStopped() -> Comeback.NOT_STOPPED
+            start.reason in openedByPerson -> Comeback.OPENED
+            else -> Comeback.BY_ITSELF
+        }
+    }
+
+    @TargetApi(Build.VERSION_CODES.R)
+    private fun text(exit: ApplicationExitInfo): String =
+        listOf(reason(exit.reason), exit.description?.trim().orEmpty())
+            .filter { it.isNotEmpty() }
+            .joinToString(", ")
+            .take(TEXT_LIMIT)
+
+    private fun reason(code: Int): String = when (code) {
+        ApplicationExitInfo.REASON_EXIT_SELF -> "вышло само"
+        ApplicationExitInfo.REASON_SIGNALED -> "убито сигналом"
+        ApplicationExitInfo.REASON_LOW_MEMORY -> "нехватка памяти"
+        ApplicationExitInfo.REASON_CRASH -> "сбой"
+        ApplicationExitInfo.REASON_CRASH_NATIVE -> "сбой в нативном коде"
+        ApplicationExitInfo.REASON_ANR -> "не отвечало"
+        ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "не запустилось"
+        ApplicationExitInfo.REASON_PERMISSION_CHANGE -> "изменились разрешения"
+        ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "слишком много ресурсов"
+        ApplicationExitInfo.REASON_USER_REQUESTED -> "остановлено по команде"
+        ApplicationExitInfo.REASON_USER_STOPPED -> "остановлен пользователь устройства"
+        ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "завершилась зависимость"
+        ApplicationExitInfo.REASON_OTHER -> "остановлено системой"
+        ApplicationExitInfo.REASON_FREEZER -> "заморозка"
+        ApplicationExitInfo.REASON_PACKAGE_STATE_CHANGE -> "изменилось состояние приложения"
+        ApplicationExitInfo.REASON_PACKAGE_UPDATED -> "приложение обновлено"
+        else -> "причина $code"
+    }
+
+    private fun moment(ms: Long): String = SimpleDateFormat("dd.MM HH:mm:ss", Locale.getDefault()).format(Date(ms))
+}

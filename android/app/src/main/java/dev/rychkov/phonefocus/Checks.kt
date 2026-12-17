@@ -20,11 +20,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/**
- * Everything the app needs from the system, checked live: what is granted, what is missing and
- * which settings page fixes it. The same list is shown on the screen, logged when it changes and
- * sent to the bot in the heartbeat.
- */
 object Checks {
     const val OK = "ok"
     const val MISSING = "missing"
@@ -34,7 +29,6 @@ object Checks {
     private const val STATES = "check_states"
     private const val SILENT_AFTER_MS = 25L * 60 * 1000
 
-    /** Checks whose state is about the app's own run, not a permission: not logged as changes. */
     private val runtimeIds = setOf("service", "server")
 
     class Check(
@@ -66,7 +60,7 @@ object Checks {
         out += dataSaver(context)
         out += exactAlarms(context)
         out += unusedApp(context)
-        out += autostart()
+        out += autostart(context)
         if (colorOs()) out += nightOptimization()
         out += service(context)
         out += server()
@@ -163,11 +157,16 @@ object Checks {
         )
     }
 
-    private fun autostart() = Check(
-        "autostart", "Автозапуск", UNKNOWN,
-        "Android не сообщает это состояние — проверь вручную; на OnePlus настройка иногда сбрасывается сама",
-        "Открыть", true,
-    )
+    private fun autostart(context: Context): Check {
+        val stopped = Exits.forceStoppedAt(context)
+        val survived = Exits.survivedAt(context)
+        val (state, detail) = when {
+            stopped > survived -> MISSING to "включите автозапуск и работу в фоне: ${time(stopped)} телефон остановил Focus целиком, и сбор встал"
+            survived > 0L -> OK to "после закрытия ${time(survived)} сбор продолжился"
+            else -> UNKNOWN to "включите автозапуск и работу в фоне в настройках батареи приложения: сам Android это состояние не сообщает"
+        }
+        return Check("autostart", "Автозапуск", state, detail, "Открыть", true)
+    }
 
     private fun colorOs(): Boolean =
         listOf("oneplus", "oppo", "realme").any { it == (Build.MANUFACTURER ?: "").lowercase(Locale.ROOT) }
@@ -180,17 +179,17 @@ object Checks {
 
     private fun service(context: Context): Check {
         val prefs = context.getSharedPreferences(SamplerService.PREFS, Context.MODE_PRIVATE)
-        val mode = Lifecycle.mode(context)
+        val on = Lifecycle.on(context)
         val last = prefs.getLong(SamplerService.LAST_CYCLE, 0L)
         val ago = System.currentTimeMillis() - last
         val (state, detail) = when {
-            mode == RunMode.OFF -> MISSING to "сбор выключен"
+            !on -> MISSING to "сбор выключен"
             last == 0L -> MISSING to "замеров ещё не было"
             ago > SILENT_AFTER_MS -> MISSING to "последний замер ${time(last)} — фоновый сбор остановлен системой"
             else -> OK to "последний замер ${time(last)} (${prefs.getString(SamplerService.LAST_TRIGGER, "") ?: ""})" +
-                if (SamplerService.running || mode == RunMode.COLLECT) "" else ", служба не запущена"
+                if (SamplerService.running) "" else ", служба не запущена"
         }
-        return Check("service", "Фоновый сбор", state, detail, if (mode != RunMode.OFF) "Перезапустить" else "Включить", true)
+        return Check("service", "Фоновый сбор", state, detail, if (on) "Перезапустить" else "Включить", true)
     }
 
     private fun server(): Check {
@@ -213,10 +212,6 @@ object Checks {
     private fun time(ms: Long): String =
         SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(ms))
 
-    /**
-     * Compares the checks with the ones seen last time and writes what was lost or granted to the
-     * work log. Returns the titles of required checks that were fine before and are not now.
-     */
     fun noteChanges(context: Context, list: List<Check>): List<String> {
         val prefs = context.getSharedPreferences(SamplerService.PREFS, Context.MODE_PRIVATE)
         val raw = prefs.getString(STATES, null)
@@ -250,7 +245,6 @@ object Checks {
         return lost
     }
 
-    /** Settings pages for a check, most specific first; the caller opens the first that starts. */
     fun intents(context: Context, id: String): List<Intent> {
         val pkg = context.packageName
         val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(Uri.parse("package:$pkg"))
@@ -295,13 +289,21 @@ object Checks {
                 }
                 add(details)
             }
-            "autostart" -> autostartIntents() + details
+            "autostart" -> batteryPages(context) + autostartIntents() + details
             "night" -> listOf(Intent(Intent.ACTION_POWER_USAGE_SUMMARY), Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS), details)
             else -> listOf(details)
         }
     }
 
-    /** Vendor autostart screens (ColorOS/OnePlus, Xiaomi, Huawei, Vivo); most are not exported on every build. */
+    private fun batteryPages(context: Context): List<Intent> = listOf(
+        "com.oplus.battery" to "com.oplus.powermanager.fuelgaue.PowerControlActivity",
+        "com.coloros.oppoguardelf" to "com.coloros.powermanager.fuelgaue.PowerControlActivity",
+    ).map { (pkg, cls) ->
+        Intent().setComponent(ComponentName(pkg, cls))
+            .putExtra("title", context.getString(R.string.app_name))
+            .putExtra("pkgName", context.packageName)
+    }
+
     private fun autostartIntents(): List<Intent> = listOf(
         "com.coloros.safecenter" to "com.coloros.safecenter.permission.startup.StartupAppListActivity",
         "com.coloros.safecenter" to "com.coloros.safecenter.startupapp.StartupAppListActivity",

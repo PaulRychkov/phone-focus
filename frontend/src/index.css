@@ -2,14 +2,38 @@
 @tailwind components;
 @tailwind utilities;
 
-html,
-body,
-#root {
-  min-height: 100%;
-  background-color: #f8fafc;
-}
+@layer base {
+  html {
+    @apply bg-canvas font-sans text-body text-ink;
+    font-variant-numeric: tabular-nums;
+    -webkit-text-size-adjust: 100%;
+  }
 
-body {
-  margin: 0;
-  -webkit-tap-highlight-color: transparent;
+  body {
+    @apply m-0 overscroll-contain;
+    touch-action: manipulation;
+  }
+
+  #root {
+    @apply flex flex-col overflow-hidden;
+    height: 100dvh;
+  }
+
+  button,
+  input {
+    font: inherit;
+  }
+
+  button {
+    @apply select-none;
+  }
+
+  ::placeholder {
+    @apply text-muted opacity-100;
+  }
+
+  :focus-visible {
+    outline: 2px solid theme('colors.accent');
+    outline-offset: 2px;
+  }
 }

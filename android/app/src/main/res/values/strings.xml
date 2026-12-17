@@ -5,10 +5,4 @@
     <string name="notif_title">Focus следит за использованием</string>
     <string name="notif_text">Замер раз в 10 минут</string>
     <string name="media_watcher_name">Focus: что играет</string>
-    <string name="channel_close">Вопрос о выключении</string>
-    <string name="close_title">Выключить Focus?</string>
-    <string name="close_text">Приложение закрыто, но ещё работает в фоне. После выключения строки в шторке не будет, а данные продолжат собираться.</string>
-    <string name="close_turn_off">Выключить</string>
-    <string name="close_exit">Полностью</string>
-    <string name="close_keep">Оставить</string>
 </resources>

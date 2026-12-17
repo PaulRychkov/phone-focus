@@ -11,8 +11,10 @@ import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.window.OnBackInvokedDispatcher
 import focus.Focus
@@ -21,57 +23,100 @@ import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
 
-    private lateinit var web: WebView
+    private lateinit var root: FrameLayout
+    private var web: WebView? = null
+    private var visible = false
     private var healthBefore = 0
 
     companion object {
         private const val REQUEST_HEALTH = 2
         private const val SHARE_LIMIT = 200_000
         private const val ASKED_NOTIFICATIONS = "asked_notifications"
+        private const val MIN_TEXT_ZOOM = 85
+        private const val MAX_TEXT_ZOOM = 200
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        SamplerService.configure(applicationContext)
-
-        val html = assets.open("index.html").bufferedReader().use { it.readText() }
-        web = WebView(this).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.textZoom = 100
-            webChromeClient = WebChromeClient()
-            addJavascriptInterface(Bridge(), "Bridge")
-            loadDataWithBaseURL("file:///android_asset/", html, "text/html", "utf-8", null)
-        }
-        val root = FrameLayout(this).apply { fitsSystemWindows = true }
-        root.addView(
-            web,
-            FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT,
-            ),
-        )
+        root = FrameLayout(this).apply { fitsSystemWindows = true }
         setContentView(root)
+        showPage()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
-            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { close() }
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { goBack() }
         }
     }
 
     override fun onStart() {
         super.onStart()
-        if (Lifecycle.mode(this) != RunMode.ON || !SamplerService.running) Lifecycle.turnOn(applicationContext)
+        visible = true
+        if (web == null) showPage()
+        Exits.opened(this)
+        Lifecycle.turnOn(applicationContext)
+    }
+
+    override fun onStop() {
+        visible = false
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        web?.destroy()
+        web = null
+        super.onDestroy()
+    }
+
+    private fun showPage() {
+        val html = assets.open("index.html").bufferedReader().use { it.readText() }
+        val page = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.textZoom = systemTextZoom()
+            setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
+            webChromeClient = WebChromeClient()
+            webViewClient = object : WebViewClient() {
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    pageLost(view, detail.didCrash())
+                    return true
+                }
+            }
+            addJavascriptInterface(Bridge(), "Bridge")
+            loadDataWithBaseURL("file:///android_asset/", html, "text/html", "utf-8", null)
+        }
+        root.removeAllViews()
+        root.addView(
+            page,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        web = page
+    }
+
+    private fun pageLost(page: WebView, crashed: Boolean) {
+        Focus.log("warn", "window", if (crashed) "страница сломалась, открываю заново" else "система выгрузила страницу, сбор идёт дальше")
+        root.removeView(page)
+        page.destroy()
+        if (web === page) web = null
+        if (visible && web == null) showPage()
     }
 
     @Deprecated("Android до 13 сообщает о кнопке «Назад» только так")
-    override fun onBackPressed() = close()
+    override fun onBackPressed() = goBack()
 
-    private fun close() {
-        if (Lifecycle.selfRestore(this)) {
+    private fun systemTextZoom(): Int =
+        (resources.configuration.fontScale * 100).toInt().coerceIn(MIN_TEXT_ZOOM, MAX_TEXT_ZOOM)
+
+    private fun goBack() {
+        val page = web
+        if (page == null) {
             moveTaskToBack(true)
-        } else {
-            web.evaluateJavascript("window.askClose && window.askClose()", null)
+            return
+        }
+        page.evaluateJavascript("window.handleBack ? window.handleBack() : false") { consumed ->
+            if (consumed != "true") moveTaskToBack(true)
         }
     }
 
@@ -105,9 +150,7 @@ class MainActivity : Activity() {
     }
 
     private fun refreshPage() {
-        if (this::web.isInitialized) {
-            web.evaluateJavascript("window.refresh && window.refresh()", null)
-        }
+        web?.evaluateJavascript("window.refresh && window.refresh()", null)
     }
 
     private fun prefs() = getSharedPreferences(SamplerService.PREFS, Context.MODE_PRIVATE)
@@ -161,8 +204,7 @@ class MainActivity : Activity() {
                 .put("version", version)
                 .put("usageAccess", SamplerService.hasAccess(this@MainActivity))
                 .put("batteryFree", power.isIgnoringBatteryOptimizations(packageName))
-                .put("mode", Lifecycle.mode(this@MainActivity).name.lowercase())
-                .put("selfRestore", Lifecycle.selfRestore(this@MainActivity))
+                .put("on", Lifecycle.on(this@MainActivity))
                 .put("url", saved.getString("url", ""))
                 .put("token", saved.getString("token", ""))
                 .put("chat", saved.getString("chat", ""))
@@ -182,7 +224,6 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun snapshot(): String = Focus.lastSnapshot()
 
-        /** Every permission and access the app needs, with its live state. */
         @JavascriptInterface
         fun checks(): String = Checks.json(Checks.all(this@MainActivity)).toString()
 
@@ -210,8 +251,8 @@ class MainActivity : Activity() {
             when (id) {
                 "service" -> {
                     Focus.log("info", "service", "перезапуск сбора с экрана приложения")
-                    SamplerService.stop(app)
                     Lifecycle.turnOn(app)
+                    SamplerService.cycleAsync(app, "manual")
                 }
                 "server" -> SamplerService.cycleAsync(app, "manual")
                 "health", "health_sleep", "health_exercise", "health_steps", "health_heart", "health_body", "health_background" -> requestHealth()
@@ -252,20 +293,8 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun setSelfRestore(on: Boolean) = Lifecycle.setSelfRestore(applicationContext, on)
-
-        @JavascriptInterface
-        fun closeApp() = runOnUiThread { moveTaskToBack(true) }
-
-        @JavascriptInterface
         fun turnOff() {
-            Lifecycle.turnOff(applicationContext)
-            runOnUiThread { finishAndRemoveTask() }
-        }
-
-        @JavascriptInterface
-        fun exitApp() {
-            Lifecycle.exit(applicationContext) { Process.killProcess(Process.myPid()) }
+            Lifecycle.turnOff(applicationContext) { Process.killProcess(Process.myPid()) }
             runOnUiThread { finishAndRemoveTask() }
         }
 

@@ -12,11 +12,15 @@ phone-focus records how the phone is actually used and ships it to the motivatio
 - Usage snapshots every 10 minutes (`phone.usage.snapshot`): per-app time for the last window and for today, launches, unlocks, current app, distracting time.
 - Both collectors are switchable in the app and enabled by default.
 - Offline-safe disk outbox with ordered resend; the server de-duplicates repeated events.
-- Three modes. By default the app always restores itself: closing it, swiping it away or killing it does not stop the collection. With "Do not restore" switched on, closing asks for confirmation; after it there is no service and no notification, while the collection goes on from alarms and the system job. "Turn off completely" stops everything. Opening the app turns it on again.
-- Foreground service with exact alarms, restarts after reboot and app update, plus a 15-minute JobScheduler watchdog that reruns a missed collection and restarts the service.
-- Permissions screen: every permission and setting the app depends on, with its live state and a button that opens the right settings page. The list is rechecked on every app open and every collection; a lost permission is written to the work log and reported to the bot.
-- Work log (`worklog.jsonl`, rotated at 512 KB into one `.1` file): each collection run, what was read and sent, HTTP errors, rejected payloads, permission changes, service restarts. Viewable in the app with an "only problems" filter and exportable through the share sheet.
-- Heartbeat (`phone.app.heartbeat`) after every collection: app version, trigger, service state, all permission checks, last collection and last delivery per data type, queue size and last error. The bot uses it to warn when the app goes silent or loses a permission.
+- Works in the background all the time. The window is only a view: back, home, a swipe from recents and "close all" hide it and never touch the collection, and nothing is asked. The only way to stop is the separate "Turn off Focus" button: after a question it collects and sends what has accumulated, then stops everything; the screen shows a calm progress dialog for up to 25 seconds and ignores taps and back meanwhile. Opening the app turns it on again.
+- The collection lives in a foreground service. Whatever brings the process up (an alarm, the 15-minute system job, the notification listener, a reboot, an app update) puts back the service, the next alarm and the job. A WebView page unloaded by the system is recreated when the window is opened and never takes the service down.
+- Why the process ended is read from Android (`ApplicationExitInfo`), written to the work log and sent with the heartbeat. A full stop by the phone (force stop) turns the autostart check into a problem with a button that leads to the battery settings of the app; a closing that the collection survived marks the check as fine.
+- One main screen: a single status sentence ("everything works" or "attention needed: 2 permissions") with the moment of the last successful delivery, then only what is wrong, each row with an "Allow" or "Fix" action, then today's summary (screen time, unlocks, top applications, last sleep and workout when Health Connect has them) and one primary action, "Measure now". Sub-pages open through rows: permissions, delivery, work log, statistics and the application page. System back closes a dialog, then a sub-page, and only then leaves the application.
+- Permissions page: every permission and setting the app depends on, with its state in words (needs fixing, check by hand, fine) and a button that opens the right settings page. The list is rechecked on every app open and every collection; a lost permission is written to the work log and reported to the bot.
+- Delivery page: queue size, last error in plain Russian, per-type delivery and collection times, the address form (the token is hidden until "Show") and "Send now".
+- Work log (`worklog.jsonl`, rotated at 512 KB into one `.1` file): each collection run, what was read and sent, HTTP errors, rejected payloads, permission changes, service restarts. Shown in the app with day headers and times, technical error text translated, an "only problems" filter, and exportable through the share sheet.
+- Interface: Inter bundled locally, a palette limited to the ecosystem colours, no cards for static facts, 48 dp touch targets, text size follows the system font scale, and the bridge is polled every 20 seconds while the page is visible and immediately when the application returns to the foreground.
+- Heartbeat (`phone.app.heartbeat`) after every collection: app version, trigger, service state, all permission checks, last collection and last delivery per data type, queue size, last error, the latest process exits with their reasons and the latest warnings of the work log. The bot uses it to warn when the app goes silent or loses a permission.
 
 ## Structure
 
@@ -27,8 +31,13 @@ internal/usage/    Go: sessions, categories, 10-minute and daily snapshot
 internal/publish/  Go: CloudEvents envelope, HTTPS sender, disk outbox
 internal/state/    Go: snapshot sequence, last signature, activity cursor, delivery and collection times
 internal/worklog/  Go: rotating JSON-lines work log
-frontend/          React 18 + TypeScript + Vite + Tailwind UI
-android/app/       Kotlin: sampler service, watchdog job, permission checks, media watcher, Health Connect reader, boot receiver, WebView activity
+frontend/          React 18 + TypeScript + Vite + Tailwind UI, built into a single HTML file for the WebView
+frontend/src/ui/       primitives: Button, Row, Section, Page, Dialog, Notice, Empty, Skeleton, Field, Switch, Segmented
+frontend/src/screens/  main screen, permissions, delivery, work log, statistics, application page, turn-off dialog
+frontend/src/hooks/    one data hook over the Kotlin bridge, navigation stack with system back
+frontend/src/fonts/    Inter variable (latin and cyrillic) with its OFL licence
+uitest/            Playwright UI tests: a fake bridge is injected into the built page
+android/app/       Kotlin: application start, sampler service, exit history, watchdog job, permission checks, media watcher, Health Connect reader, boot receiver, WebView activity
 deploy/            build script, legacy relay
 ```
 
@@ -82,22 +91,23 @@ Stages are `awake`, `awake_in_bed`, `light`, `deep`, `rem`, `sleeping`, `out_of_
 
 ```json
 {"device_id":"PKX110","chat_id":100000000,"sent_at":"2026-12-12T10:00:05Z","app_version":"1.0.12","version_code":12,"trigger":"alarm",
- "enabled":true,"mode":"on","service_running":true,"android_sdk":36,"manufacturer":"OnePlus","model":"PKX110","interval_minutes":10,
+ "enabled":true,"service_running":true,"android_sdk":36,"manufacturer":"OnePlus","model":"PKX110","interval_minutes":10,
  "options":{"events":true,"media":true,"health":true},
  "checks":[{"id":"usage","title":"Доступ к истории использования","state":"ok","detail":"выдан","action":"Выдать","required":true}],
  "collected":{"usage":"2026-12-12T10:00:01Z","sleep":"2026-12-12T07:30:00Z"},
  "delivered":{"phone.usage.snapshot":"2026-12-12T10:00:04Z","phone.activity.events":"2026-12-12T10:00:03Z"},
- "pending":0,"last_error":"","last_error_at":"","health":{"state":"available"}}
+ "pending":0,"last_error":"","last_error_at":"","health":{"state":"available"},
+ "exits":[{"at":"2026-12-12T08:12:40.120Z","reason":"нехватка памяти","text":"нехватка памяти","importance":125}],
+ "journal":[{"t":"2026-12-12T08:12:52Z","level":"warn","area":"service","msg":"служба перезапущена системой после остановки"}]}
 ```
 
-Check states are `ok`, `missing`, `warn` (works but degraded) and `unknown` (Android gives no way to read it, e.g. vendor autostart). Check ids: `usage`, `notifications`, `listener`, `health`, `health_sleep`, `health_exercise`, `health_steps`, `health_heart`, `health_background`, `health_data`, `health_sleep_data`, `health_workout_data`, `battery`, `background`, `data`, `alarms`, `unused`, `autostart`, `night`, `service`, `server`. The `trigger` is `alarm`, `watchdog`, `service`, `restart`, `media`, `manual` or `stopped` (the last heartbeat before the user turns collection off). A payload the server rejects with 400, 413 or 422 is dropped from the queue and logged, so one bad batch can no longer block all later data; any other error keeps it for resend.
+Check states are `ok`, `missing`, `warn` (works but degraded) and `unknown` (Android gives no way to read it and nothing has shown it yet, e.g. vendor autostart before the first closing). Check ids: `usage`, `notifications`, `listener`, `health`, `health_sleep`, `health_exercise`, `health_steps`, `health_heart`, `health_background`, `health_data`, `health_sleep_data`, `health_workout_data`, `battery`, `background`, `data`, `alarms`, `unused`, `autostart`, `night`, `service`, `server`. The `trigger` is `alarm`, `watchdog`, `service`, `restart`, `notification`, `manual`, `stopping` or `stopped` (the last heartbeat before the user turns collection off). A payload the server rejects with 400, 413 or 422 is dropped from the queue and logged, so one bad batch can no longer block all later data; any other error keeps it for resend.
 
 ## What can still stop collection
 
 The app cannot override these, so the permissions screen shows them and the bot warns when heartbeats stop:
 
-- Force stop in App info: Android delivers no alarms, jobs or boot events until the app is opened again.
-- ColorOS/OxygenOS autostart off, or the app swiped away while "lock in recents" is off: the vendor kills the process and may drop its alarms. Android has no API to read this, so the autostart row is always "unknown" and opens the vendor screen.
+- Force stop: Android delivers no alarms, jobs or boot events until the app is opened again. ColorOS/OxygenOS does the same on a swipe from recents when autostart and background activity are off for the app. On Android 15+ the app sees at its next start that it was force stopped: the autostart row says when it happened and its button opens the battery settings of the app. Before the first closing the row is "unknown".
 - Battery mode "Restricted" or ColorOS "deep optimization": background work and alarms are throttled. Shown as the `background` and `battery` checks.
 - Data saver: no network in the background (`data` check).
 - Exact alarms denied (default for new installs on Android 14+): collection falls back to inexact alarms and the watchdog, so runs may be up to ~15 minutes late (`alarms` check).
@@ -111,3 +121,12 @@ go test ./...
 ```
 
 Covers the work log rotation, delivery and heartbeat to a test server (including dropping a rejected payload), event parsing, batching and cursor handling, media and band lines, the collect-and-queue path of the mobile API (band records are queued once), the Health Connect state in snapshots, sessions and snapshots.
+
+UI tests build on a fake bridge injected into the page, so no phone is needed:
+
+```
+cd frontend && npm install && npm run build
+cd ../uitest && npm install && npx playwright test
+```
+
+The tests open the built page at 360, 390 and 412 px with scenarios for a healthy state, missing permissions, a delivery error with a queue, an empty day and very long application names. They check the status sentence and the rows of problems, every sub-page, system back (page, dialog, then leaving), polling intervals, touch targets of at least 48 by 48, no horizontal overflow, 130% text, the palette and type scale, the bundled font, and that technical English never reaches the screen. Set `UITEST_SHOTS` to a folder to save screenshots and `UITEST_CHROMIUM` to use an installed browser instead of the Playwright one.

@@ -25,7 +25,7 @@ class MediaWatcher : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
-        if (!Lifecycle.collecting(this)) {
+        if (!Lifecycle.on(this)) {
             requestUnbind()
             return
         }
@@ -49,7 +49,7 @@ class MediaWatcher : NotificationListenerService() {
     override fun onListenerDisconnected() {
         connected = null
         release()
-        if (Lifecycle.collecting(this)) {
+        if (Lifecycle.on(this)) {
             runCatching { Focus.log("warn", "media", "доступ к уведомлениям отключён системой, прошу переподключить") }
             connect(this)
         }
