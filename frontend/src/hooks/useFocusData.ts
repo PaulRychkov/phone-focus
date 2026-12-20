@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  fallbackStatus,
   hasBridge,
   readChecks,
   readDelivery,
@@ -19,24 +20,46 @@ export interface FocusData {
   checks: Check[]
   delivery: Delivery | null
   connected: boolean
+  answered: boolean
   revision: number
 }
 
-function readAll(revision: number): FocusData {
-  return {
-    status: readStatus(),
-    snapshot: readSnapshot(),
-    checks: readChecks(),
-    delivery: readDelivery(),
+async function readAll(): Promise<(last: FocusData | null) => FocusData> {
+  const [status, snapshot, checks, delivery] = await Promise.all([readStatus(), readSnapshot(), readChecks(), readDelivery()])
+  const answered = status !== undefined && snapshot !== undefined && checks !== undefined && delivery !== undefined
+  return (last) => ({
+    status: status ?? last?.status ?? fallbackStatus,
+    snapshot: snapshot !== undefined ? snapshot : (last?.snapshot ?? null),
+    checks: checks ?? last?.checks ?? [],
+    delivery: delivery !== undefined ? delivery : (last?.delivery ?? null),
     connected: hasBridge(),
-    revision,
-  }
+    answered,
+    revision: (last?.revision ?? 0) + 1,
+  })
 }
 
 export function useFocusData() {
   const [data, setData] = useState<FocusData | null>(null)
+  const reading = useRef(false)
+  const again = useRef(false)
 
-  const refresh = useCallback(() => setData((previous) => readAll((previous?.revision ?? 0) + 1)), [])
+  const refresh = useCallback(() => {
+    if (reading.current) {
+      again.current = true
+      return
+    }
+    reading.current = true
+    void (async () => {
+      try {
+        do {
+          again.current = false
+          setData(await readAll())
+        } while (again.current)
+      } finally {
+        reading.current = false
+      }
+    })()
+  }, [])
 
   useEffect(() => {
     const first = window.setTimeout(refresh, 0)

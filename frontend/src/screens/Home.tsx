@@ -3,10 +3,10 @@ import { bridge } from '../bridge'
 import { actionLabel, checkDetail, deliveryLine, findProblems, queueText, statusSentence } from '../derive'
 import type { FocusData } from '../hooks/useFocusData'
 import type { PageId } from '../hooks/useNavigation'
-import { AppBar, Button, Dot, Row, Skeleton } from '../ui'
+import { AppBar, Button, Dot, Notice, Row, Skeleton } from '../ui'
 import { Today } from './Today'
 
-const MEASURE_SETTLE_MS = 1500
+const SETTLE_MS = 1500
 const PROBLEM_ROWS = 4
 
 interface HomeProps {
@@ -33,10 +33,15 @@ function HomeBody({ data, open, refresh }: HomeProps & { data: FocusData }) {
   const fix = (id: string) => {
     if (id === 'server') return open('delivery')
     bridge.openCheck(id)
-    window.setTimeout(refresh, MEASURE_SETTLE_MS)
+    window.setTimeout(refresh, SETTLE_MS)
   }
   return (
     <>
+      {connected && !data.answered && (
+        <div className="pt-2" data-testid="no-answer">
+          <Notice>Служба сбора не ответила вовремя. Показаны последние полученные данные.</Notice>
+        </div>
+      )}
       <div className="px-4 pt-6">
         <div className="flex items-start gap-3">
           <span className="mt-1.5">
@@ -107,12 +112,12 @@ function HomeBody({ data, open, refresh }: HomeProps & { data: FocusData }) {
 export function Home({ data, open, refresh }: HomeProps) {
   const [measuring, setMeasuring] = useState(false)
   const measure = () => {
+    if (measuring) return
     setMeasuring(true)
-    bridge.sampleNow()
-    window.setTimeout(() => {
-      refresh()
+    void bridge.sampleNow().then(() => {
       setMeasuring(false)
-    }, MEASURE_SETTLE_MS)
+      refresh()
+    })
   }
   return (
     <>

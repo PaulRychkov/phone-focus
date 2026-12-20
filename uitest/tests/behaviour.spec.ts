@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { calls, installBridge, readCount } from './fakeBridge'
+import { calls, installBridge, readCount, slowBridge } from './fakeBridge'
 import { NOW, healthy } from './fixtures'
 import { launch, visit } from './helpers'
 
@@ -105,4 +105,32 @@ test('the bridge is polled slowly: not within 15 seconds, once within 30, never 
   await page.evaluate(() => Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }))
   await page.clock.runFor(120_000)
   expect(await readCount(page, 'status')).toBe(polled)
+})
+
+test('a phone core that stops answering never freezes the page', async ({ page }) => {
+  await page.clock.install({ time: NOW - 5_000 })
+  await installBridge(page, healthy())
+  await page.goto('/')
+  await page.clock.runFor(100)
+  await expect(page.getByTestId('status')).toHaveText('Всё работает')
+  await slowBridge(page, { silent: true, cycleMs: 600_000 })
+
+  await page.getByTestId('measure-now').click()
+  await expect(page.getByTestId('measure-now')).toBeDisabled()
+  await page.evaluate(() => (window as unknown as { refresh: () => void }).refresh())
+  await page.clock.runFor(15_100)
+  await expect(page.getByTestId('no-answer')).toBeVisible()
+  await expect(page.getByTestId('status')).toHaveText('Всё работает')
+  await page.clock.runFor(90_000)
+  await expect(page.getByTestId('measure-now')).toBeEnabled()
+
+  await page.getByTestId('open-permissions').click()
+  await expect(page.getByRole('region', { name: 'Разрешения' })).toBeVisible()
+  expect(await back(page)).toBe(true)
+  await expect(page.getByTestId('status')).toBeVisible()
+
+  await slowBridge(page, { silent: false })
+  await page.evaluate(() => (window as unknown as { refresh: () => void }).refresh())
+  await page.clock.runFor(100)
+  await expect(page.getByTestId('no-answer')).toHaveCount(0)
 })

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Share2 } from 'lucide-react'
 import { bridge, readLog, type LogEntry } from '../bridge'
 import { dayKey, formatDay, formatTime } from '../format'
@@ -48,10 +48,18 @@ function EntryMeta({ entry }: { entry: LogEntry }) {
 export function Log({ data }: { data: FocusData }) {
   const [filter, setFilter] = useState<Filter>('all')
   const [limit, setLimit] = useState(FIRST_PAGE)
-  const entries = useMemo(
-    () => readLog(limit, filter === 'problems' ? 'warn' : 'info').reverse(),
-    [data.revision, limit, filter],
-  )
+  const [read, setRead] = useState<{ filter: Filter; entries: LogEntry[] } | null>(null)
+  useEffect(() => {
+    let live = true
+    void readLog(limit, filter === 'problems' ? 'warn' : 'info').then((got) => {
+      if (live && got) setRead({ filter, entries: [...got].reverse() })
+    })
+    return () => {
+      live = false
+    }
+  }, [data.revision, limit, filter])
+  const shown = read?.filter === filter ? read : null
+  const entries = shown?.entries ?? []
   const groups = groupByDay(entries)
   return (
     <>
@@ -69,7 +77,7 @@ export function Log({ data }: { data: FocusData }) {
           Отправить журнал
         </Button>
       </div>
-      {entries.length === 0 && (
+      {shown && entries.length === 0 && (
         <Empty
           title={filter === 'problems' ? 'Проблем не было' : 'Записей пока нет'}
           text={filter === 'problems' ? 'Ошибок и предупреждений в журнале нет.' : 'Записи появятся после первого замера.'}
@@ -87,7 +95,7 @@ export function Log({ data }: { data: FocusData }) {
           ))}
         </Section>
       ))}
-      {entries.length >= limit && (
+      {shown && entries.length >= limit && (
         <div className="mt-4 flex justify-center">
           <Button variant="text" onClick={() => setLimit(limit + NEXT_PAGE)}>
             Показать ещё

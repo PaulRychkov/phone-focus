@@ -12,8 +12,9 @@ import (
 const maxOutboxFiles = 2000
 
 type Outbox struct {
-	dir string
-	mu  sync.Mutex
+	dir     string
+	mu      sync.Mutex
+	sending sync.Mutex
 }
 
 func NewOutbox(dir string) (*Outbox, error) {
@@ -52,10 +53,10 @@ type Delivery struct {
 // token, 5xx) and keeps that payload; a payload the bot rejected for good is dropped and the rest
 // still go. report, when set, gets every attempt.
 func (o *Outbox) Flush(send func([]byte) error, report func(Delivery)) (int, error) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
+	o.sending.Lock()
+	defer o.sending.Unlock()
 	sent := 0
-	for _, name := range o.files() {
+	for _, name := range o.queued() {
 		path := filepath.Join(o.dir, name)
 		payload, err := os.ReadFile(path)
 		if err != nil {
@@ -94,6 +95,12 @@ func PayloadType(payload []byte) string {
 	}
 	_ = json.Unmarshal(payload, &head)
 	return head.Type
+}
+
+func (o *Outbox) queued() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.files()
 }
 
 func (o *Outbox) files() []string {

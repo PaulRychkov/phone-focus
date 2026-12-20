@@ -7,8 +7,6 @@ import { collectName, deliveryName } from '../labels'
 import { Button, Notice, Row, Section } from '../ui'
 import { AddressForm } from './AddressForm'
 
-const SETTLE_MS = 1500
-
 function timesOf(entries: Record<string, number>, name: (key: string) => string, empty: string) {
   const rows = Object.entries(entries).sort((a, b) => b[1] - a[1])
   if (rows.length === 0) return <Row title={empty} />
@@ -19,12 +17,12 @@ export function Delivery({ data, refresh }: { data: FocusData; refresh: () => vo
   const { status, delivery } = data
   const [sending, setSending] = useState(false)
   const send = () => {
+    if (sending) return
     setSending(true)
-    bridge.sendNow()
-    window.setTimeout(() => {
-      refresh()
+    void bridge.sendNow().then(() => {
       setSending(false)
-    }, SETTLE_MS)
+      refresh()
+    })
   }
   return (
     <>

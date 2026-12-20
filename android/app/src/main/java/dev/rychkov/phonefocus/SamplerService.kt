@@ -128,6 +128,9 @@ class SamplerService : Service() {
         @Volatile
         var running = false
 
+        @Volatile
+        var onCycleEnd: (() -> Unit)? = null
+
         private val busySince = AtomicLong(0L)
 
         fun cycleAsync(context: Context, trigger: String) {
@@ -213,6 +216,7 @@ class SamplerService : Service() {
                 runCatching { Focus.log("error", "cycle", "замер ($trigger) сорвался: ${t.javaClass.simpleName}: ${t.message ?: ""}") }
             } finally {
                 busySince.compareAndSet(started, 0L)
+                runCatching { onCycleEnd?.invoke() }
             }
         }
 

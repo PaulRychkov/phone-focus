@@ -19,6 +19,8 @@ import android.widget.FrameLayout
 import android.window.OnBackInvokedDispatcher
 import focus.Focus
 import org.json.JSONObject
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
@@ -27,6 +29,7 @@ class MainActivity : Activity() {
     private var web: WebView? = null
     private var visible = false
     private var healthBefore = 0
+    private val answers: ExecutorService = Executors.newSingleThreadExecutor()
 
     companion object {
         private const val REQUEST_HEALTH = 2
@@ -52,16 +55,22 @@ class MainActivity : Activity() {
         super.onStart()
         visible = true
         if (web == null) showPage()
-        Exits.opened(this)
-        Lifecycle.turnOn(applicationContext)
+        SamplerService.onCycleEnd = { runOnUiThread { web?.evaluateJavascript("window.cycleDone && window.cycleDone()", null) } }
+        val app = applicationContext
+        thread {
+            Exits.opened(app)
+            Lifecycle.turnOn(app)
+        }
     }
 
     override fun onStop() {
         visible = false
+        SamplerService.onCycleEnd = null
         super.onStop()
     }
 
     override fun onDestroy() {
+        answers.shutdownNow()
         web?.destroy()
         web = null
         super.onDestroy()
@@ -190,10 +199,35 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun answer(id: Int, raw: String) {
+        runOnUiThread { web?.evaluateJavascript("window.bridgeAnswer && window.bridgeAnswer($id, ${JSONObject.quote(raw)})", null) }
+    }
+
     private inner class Bridge {
 
         @JavascriptInterface
-        fun status(): String {
+        fun ask(id: Int, what: String, limit: Int, minLevel: String) {
+            runCatching {
+                answers.execute {
+                    val raw = runCatching {
+                        when (what) {
+                            "status" -> status()
+                            "snapshot" -> Focus.lastSnapshot()
+                            "checks" -> Checks.json(Checks.all(this@MainActivity)).toString()
+                            "delivery" -> Focus.deliveryStatus()
+                            "log" -> Focus.logTail(limit.toLong(), minLevel)
+                            else -> ""
+                        }
+                    }.getOrElse {
+                        Focus.log("error", "window", "экран не получил данные ($what): ${it.javaClass.simpleName}: ${it.message ?: ""}")
+                        if (what == "log") "[]" else ""
+                    }
+                    answer(id, raw)
+                }
+            }
+        }
+
+        private fun status(): String {
             val power = getSystemService(Context.POWER_SERVICE) as PowerManager
             val saved = prefs()
             val version = runCatching {
@@ -222,34 +256,23 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun snapshot(): String = Focus.lastSnapshot()
-
-        @JavascriptInterface
-        fun checks(): String = Checks.json(Checks.all(this@MainActivity)).toString()
-
-        @JavascriptInterface
-        fun delivery(): String = Focus.deliveryStatus()
-
-        @JavascriptInterface
-        fun log(limit: Int, minLevel: String): String =
-            runCatching { Focus.logTail(limit.toLong(), minLevel) }.getOrDefault("[]")
-
-        @JavascriptInterface
         fun shareLog() {
-            val text = Focus.logText()
-            val body = if (text.length > SHARE_LIMIT) "…\n" + text.takeLast(SHARE_LIMIT) else text
-            val send = Intent(Intent.ACTION_SEND)
-                .setType("text/plain")
-                .putExtra(Intent.EXTRA_SUBJECT, "Журнал Фокуса")
-                .putExtra(Intent.EXTRA_TEXT, if (body.isEmpty()) "журнал пуст" else body)
-            runOnUiThread { open(Intent.createChooser(send, "Журнал работы")) }
+            thread {
+                val text = Focus.logText()
+                val body = if (text.length > SHARE_LIMIT) "…\n" + text.takeLast(SHARE_LIMIT) else text
+                val send = Intent(Intent.ACTION_SEND)
+                    .setType("text/plain")
+                    .putExtra(Intent.EXTRA_SUBJECT, "Журнал Фокуса")
+                    .putExtra(Intent.EXTRA_TEXT, if (body.isEmpty()) "журнал пуст" else body)
+                runOnUiThread { open(Intent.createChooser(send, "Журнал работы")) }
+            }
         }
 
         @JavascriptInterface
         fun openCheck(id: String) {
             val app = applicationContext
             when (id) {
-                "service" -> {
+                "service" -> thread {
                     Focus.log("info", "service", "перезапуск сбора с экрана приложения")
                     Lifecycle.turnOn(app)
                     SamplerService.cycleAsync(app, "manual")
@@ -277,10 +300,7 @@ class MainActivity : Activity() {
         }
 
         @JavascriptInterface
-        fun sampleNow() {
-            SamplerService.configure(applicationContext)
-            SamplerService.cycleAsync(applicationContext, "manual")
-        }
+        fun sampleNow() = SamplerService.cycleAsync(applicationContext, "manual")
 
         @JavascriptInterface
         fun save(url: String, token: String, chat: String) {
@@ -289,7 +309,8 @@ class MainActivity : Activity() {
                 .putString("token", token.trim())
                 .putString("chat", chat.trim())
                 .commit()
-            Lifecycle.turnOn(applicationContext)
+            val app = applicationContext
+            thread { Lifecycle.turnOn(app) }
         }
 
         @JavascriptInterface

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
-import { calls } from './fakeBridge'
-import { launch, shot } from './helpers'
+import { calls, slowBridge } from './fakeBridge'
+import { launch, shot, VIEW_TITLES } from './helpers'
 
 test('everything works: one sentence, last delivery, summary and one action', async ({ page }) => {
   await launch(page, 'healthy')
@@ -18,14 +18,29 @@ test('everything works: one sentence, last delivery, summary and one action', as
   await shot(page, 'home-healthy', true)
 })
 
-test('measuring now asks the bridge once and shows progress', async ({ page }) => {
+test('measuring now asks the bridge once and shows progress until the cycle really ends', async ({ page }) => {
   await launch(page)
+  await slowBridge(page, { cycleMs: 3000 })
   await page.getByTestId('measure-now').click()
   await expect(page.getByTestId('measure-now')).toBeDisabled()
   await expect(page.getByTestId('measure-now')).toContainText('Замеряю')
+  await page.waitForTimeout(2000)
+  await expect(page.getByTestId('measure-now')).toBeDisabled()
   expect((await calls(page)).filter(([name]) => name === 'sampleNow')).toHaveLength(1)
-  await expect(page.getByTestId('measure-now')).toBeEnabled()
+  await expect(page.getByTestId('measure-now')).toBeEnabled({ timeout: 3000 })
   await expect(page.getByTestId('measure-now')).toHaveText('Замерить сейчас')
+})
+
+test('while a measurement runs the rest of the app keeps answering taps', async ({ page }) => {
+  await launch(page)
+  await slowBridge(page, { cycleMs: 60_000, answerDelayMs: 1500 })
+  await page.getByTestId('measure-now').click()
+  await expect(page.getByTestId('measure-now')).toBeDisabled()
+  const tapped = Date.now()
+  await page.getByTestId('open-log').click()
+  await expect(page.getByRole('region', { name: VIEW_TITLES.log })).toBeVisible()
+  expect(Date.now() - tapped).toBeLessThan(1000)
+  await expect(page.getByTestId('log-entry').first()).toBeVisible()
 })
 
 test('missing permissions: the sentence counts them and every row has its action', async ({ page }) => {

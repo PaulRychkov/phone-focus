@@ -11,23 +11,48 @@ export async function installBridge(page: Page, scenario: Scenario): Promise<voi
     const note = (name: string, ...args: unknown[]) => {
       calls.push([name, ...args])
     }
-    const read = (name: string, value: unknown) => {
-      counts[name] = (counts[name] ?? 0) + 1
-      return value === null ? '' : JSON.stringify(value)
-    }
     const levelRank: Record<string, number> = { info: 0, warn: 1, error: 2 }
+    const control = { answerDelayMs: 0, silent: false, cycleMs: 400 }
+    const value = (what: string, limit: number, minLevel: string): unknown => {
+      switch (what) {
+        case 'status':
+          return state.status
+        case 'snapshot':
+          return state.snapshot
+        case 'checks':
+          return state.checks
+        case 'delivery':
+          return state.delivery
+        case 'log': {
+          const kept = state.log.filter((entry) => levelRank[entry.level] >= (levelRank[minLevel] ?? 0))
+          return limit > 0 ? kept.slice(-limit) : kept
+        }
+      }
+      return null
+    }
+    const endCycle = () => {
+      window.setTimeout(() => (window as unknown as { cycleDone?: () => void }).cycleDone?.(), control.cycleMs)
+    }
     const bridge = {
-      status: () => read('status', state.status),
-      snapshot: () => read('snapshot', state.snapshot),
-      checks: () => read('checks', state.checks),
-      delivery: () => read('delivery', state.delivery),
-      log: (limit: number, minLevel: string) => {
-        const kept = state.log.filter((entry) => levelRank[entry.level] >= (levelRank[minLevel] ?? 0))
-        return read('log', limit > 0 ? kept.slice(-limit) : kept)
+      ask: (id: number, what: string, limit: number, minLevel: string) => {
+        counts[what] = (counts[what] ?? 0) + 1
+        if (control.silent) return
+        const answer = value(what, limit, minLevel)
+        const raw = answer === null ? '' : JSON.stringify(answer)
+        window.setTimeout(
+          () => (window as unknown as { bridgeAnswer?: (id: number, raw: string) => void }).bridgeAnswer?.(id, raw),
+          control.answerDelayMs,
+        )
       },
       shareLog: () => note('shareLog'),
-      openCheck: (id: string) => note('openCheck', id),
-      sampleNow: () => note('sampleNow'),
+      openCheck: (id: string) => {
+        note('openCheck', id)
+        if (id === 'server') endCycle()
+      },
+      sampleNow: () => {
+        note('sampleNow')
+        endCycle()
+      },
       save: (url: string, token: string, chat: string) => {
         note('save', url, token, chat)
         Object.assign(state.status, { url, token, chat })
@@ -42,7 +67,7 @@ export async function installBridge(page: Page, scenario: Scenario): Promise<voi
       openAppDetails: () => note('openAppDetails'),
       openBattery: () => note('openBattery'),
     }
-    Object.assign(window, { Bridge: bridge, __fake: { state, calls, counts } })
+    Object.assign(window, { Bridge: bridge, __fake: { state, calls, counts, control } })
   }, scenario)
 }
 
@@ -55,4 +80,10 @@ export async function readCount(page: Page, name: string): Promise<number> {
     (key) => (window as unknown as { __fake: { counts: Record<string, number> } }).__fake.counts[key] ?? 0,
     name,
   )
+}
+
+export async function slowBridge(page: Page, change: { answerDelayMs?: number; silent?: boolean; cycleMs?: number }): Promise<void> {
+  await page.evaluate((next) => {
+    Object.assign((window as unknown as { __fake: { control: Record<string, unknown> } }).__fake.control, next)
+  }, change)
 }

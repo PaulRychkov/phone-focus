@@ -1,7 +1,6 @@
 package focus
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,6 +22,8 @@ import (
 
 var (
 	mu               sync.Mutex
+	cycle            sync.Mutex
+	configuredDir    string
 	baseURL          string
 	token            string
 	deviceID         string
@@ -66,29 +67,29 @@ func Configure(url, accessToken, device string, chat int64, dataDir string) erro
 	if device == "" {
 		device = "phone"
 	}
-	work = worklog.New(filepath.Join(dataDir, "worklog.jsonl"), workLogBytes)
-	if outbox != nil && (url != baseURL || chat != chatID || accessToken != token) {
+	if outbox == nil || dataDir != configuredDir {
+		work = worklog.New(filepath.Join(dataDir, "worklog.jsonl"), workLogBytes)
+		box, err := publish.NewOutbox(filepath.Join(dataDir, "outbox"))
+		if err != nil {
+			return err
+		}
+		loaded, err := state.Load(filepath.Join(dataDir, "state.json"))
+		if err != nil {
+			return err
+		}
+		outbox = box
+		current = loaded
+		configuredDir = dataDir
+		statePath = filepath.Join(dataDir, "state.json")
+		mediaPath = filepath.Join(dataDir, "media.jsonl")
+		healthPath = filepath.Join(dataDir, "health.jsonl")
+	} else if url != baseURL || chat != chatID || accessToken != token {
 		logLocked(worklog.LevelInfo, "config", fmt.Sprintf("настройки изменены: адрес %q, chat_id %d, токен %s", url, chat, tokenState(accessToken)))
 	}
 	baseURL = url
 	token = accessToken
 	chatID = chat
 	deviceID = device
-
-	box, err := publish.NewOutbox(filepath.Join(dataDir, "outbox"))
-	if err != nil {
-		return err
-	}
-	outbox = box
-	statePath = filepath.Join(dataDir, "state.json")
-	mediaPath = filepath.Join(dataDir, "media.jsonl")
-	healthPath = filepath.Join(dataDir, "health.jsonl")
-
-	loaded, err := state.Load(statePath)
-	if err != nil {
-		return err
-	}
-	current = loaded
 	return nil
 }
 
@@ -172,6 +173,7 @@ func Flush() error {
 			logLocked(worklog.LevelError, "send", fmt.Sprintf("не отправлено %s: %v", typeName(d.Type), d.Err))
 		}
 	})
+	left := box.Size()
 	mu.Lock()
 	defer mu.Unlock()
 	if sent > 0 {
@@ -181,7 +183,7 @@ func Flush() error {
 				parts = append(parts, fmt.Sprintf("%s %d", typeName(t), n))
 			}
 		}
-		logLocked(worklog.LevelInfo, "send", fmt.Sprintf("отправлено %d (%s), в очереди %d", sent, strings.Join(parts, ", "), box.Size()))
+		logLocked(worklog.LevelInfo, "send", fmt.Sprintf("отправлено %d (%s), в очереди %d", sent, strings.Join(parts, ", "), left))
 	}
 	_ = state.Save(statePath, current)
 	if err == nil && len(failures) > 0 {
@@ -218,19 +220,16 @@ func Push(rawEvents string, appInfoJSON string, windowSeconds int64, nowMillis i
 	if sender.Configured() && chat != 0 {
 		sendErr = Flush()
 	}
+	queued := box.Size()
 	mu.Lock()
-	summary = describe(snapshot, box.Size(), sender.Configured(), chat != 0, sendErr)
+	summary = describe(snapshot, queued, sender.Configured(), chat != 0, sendErr)
 	mu.Unlock()
 	return sendErr
 }
 
 func prepare(rawEvents string, appInfoJSON string, windowSeconds int64, nowMillis int64) (usage.Snapshot, *publish.Sender, *publish.Outbox, error) {
-	mu.Lock()
-	defer mu.Unlock()
-
-	if outbox == nil {
-		return usage.Snapshot{}, nil, nil, fmt.Errorf("библиотека не настроена")
-	}
+	cycle.Lock()
+	defer cycle.Unlock()
 
 	now := time.Now()
 	if nowMillis > 0 {
@@ -240,46 +239,56 @@ func prepare(rawEvents string, appInfoJSON string, windowSeconds int64, nowMilli
 	if window <= 0 {
 		window = 10 * time.Minute
 	}
+	parsed := usage.ParseEvents(rawEvents)
+	info := parseAppInfo(appInfoJSON)
 
-	result := usage.Build(usage.ParseEvents(rawEvents), usage.Params{
-		DeviceID:      deviceID,
-		ChatID:        chatID,
+	mu.Lock()
+	box, device, chat, seq, last, health := outbox, deviceID, chatID, current.Seq, current.LastSignature, healthStatus
+	sender := publish.NewSender(baseURL, token)
+	mu.Unlock()
+	if box == nil {
+		return usage.Snapshot{}, nil, nil, fmt.Errorf("библиотека не настроена")
+	}
+
+	result := usage.Build(parsed, usage.Params{
+		DeviceID:      device,
+		ChatID:        chat,
 		WindowStart:   now.Add(-window),
 		WindowEnd:     now,
-		Seq:           current.Seq + 1,
-		LastSignature: current.LastSignature,
+		Seq:           seq + 1,
+		LastSignature: last,
 		Location:      time.Local,
-		AppInfo:       parseAppInfo(appInfoJSON),
+		AppInfo:       info,
 	})
-
 	snapshot := result.Snapshot
-	if healthStatus != "" {
-		snapshot.Health = json.RawMessage(healthStatus)
+	if health != "" {
+		snapshot.Health = json.RawMessage(health)
 	}
-	current.Seq = snapshot.Seq
-	current.LastSignature = result.Signature
-	if err := state.Save(statePath, current); err != nil {
-		return usage.Snapshot{}, nil, nil, err
-	}
-
-	if data, err := json.Marshal(snapshot); err == nil {
-		lastSnapshotJSON = string(data)
-	}
-
-	if snapshot.ChangedSinceLast || len(snapshot.Apps) > 0 {
+	queue := snapshot.ChangedSinceLast || len(snapshot.Apps) > 0
+	if queue {
 		id := uuid.NewString()
-		payload, err := publish.Marshal(id, deviceID, now, snapshot)
+		payload, err := publish.Marshal(id, device, now, snapshot)
 		if err != nil {
 			return usage.Snapshot{}, nil, nil, err
 		}
-		if err := outbox.Enqueue(snapshot.Seq, id, payload); err != nil {
+		if err := box.Enqueue(snapshot.Seq, id, payload); err != nil {
 			return usage.Snapshot{}, nil, nil, err
 		}
-		current.MarkCollected("usage", now.UnixMilli())
-		_ = state.Save(statePath, current)
 	}
+	data, _ := json.Marshal(snapshot)
 
-	return snapshot, publish.NewSender(baseURL, token), outbox, nil
+	mu.Lock()
+	defer mu.Unlock()
+	current.Seq = snapshot.Seq
+	current.LastSignature = result.Signature
+	lastSnapshotJSON = string(data)
+	if queue {
+		current.MarkCollected("usage", now.UnixMilli())
+	}
+	if err := state.Save(statePath, current); err != nil {
+		return usage.Snapshot{}, nil, nil, err
+	}
+	return snapshot, sender, box, nil
 }
 
 func SetHealthStatus(status string) error {
@@ -332,10 +341,22 @@ func appendLine(path, line, what string) error {
 }
 
 func Collect(rawEvents string, appInfoJSON string, timezone string, nowMillis int64) (int, error) {
+	cycle.Lock()
+	defer cycle.Unlock()
+
 	mu.Lock()
-	defer mu.Unlock()
-	if outbox == nil {
+	box, cursor, device, chat, mediaFile, healthFile := outbox, current.ActivityCursor, deviceID, chatID, mediaPath, healthPath
+	mediaRaw, mediaErr := readWhole(mediaFile, "журнал медиа")
+	healthRaw, healthErr := readWhole(healthFile, "журнал сна и тренировок")
+	mu.Unlock()
+	if box == nil {
 		return 0, fmt.Errorf("библиотека не настроена")
+	}
+	if mediaErr != nil {
+		return 0, mediaErr
+	}
+	if healthErr != nil {
+		return 0, healthErr
 	}
 	now := time.Now()
 	if nowMillis > 0 {
@@ -344,41 +365,35 @@ func Collect(rawEvents string, appInfoJSON string, timezone string, nowMillis in
 	info := parseAppInfo(appInfoJSON)
 	describe := func(pkg string) (string, string) { return usage.Describe(info, pkg) }
 
-	events := stream.FromUsage(rawEvents, current.ActivityCursor, describe)
-	media, err := readJournal(mediaPath, "журнал медиа", func(line string) (stream.Event, bool) { return stream.ParseMedia(line, describe) })
-	if err != nil {
-		return 0, err
-	}
-	health, err := readJournal(healthPath, "журнал сна и тренировок", func(line string) (stream.Event, bool) { return stream.ParseHealth(line, describe) })
-	if err != nil {
-		return 0, err
-	}
+	events := stream.FromUsage(rawEvents, cursor, describe)
+	media := parseJournal(mediaRaw, func(line string) (stream.Event, bool) { return stream.ParseMedia(line, describe) })
+	health := parseJournal(healthRaw, func(line string) (stream.Event, bool) { return stream.ParseHealth(line, describe) })
 	all := append(append(events, media...), health...)
-	batches := stream.Batches(all, deviceID, chatID, timezone)
-	for _, batch := range batches {
+	batches := stream.Batches(all, device, chat, timezone)
+
+	mu.Lock()
+	seq := current.Seq
+	current.Seq += int64(len(batches))
+	mu.Unlock()
+	for i, batch := range batches {
 		id := uuid.NewString()
-		payload, err := publish.MarshalType(publish.TypeActivity, id, deviceID, now, batch)
+		payload, err := publish.MarshalType(publish.TypeActivity, id, device, now, batch)
 		if err != nil {
 			return 0, err
 		}
-		if err := outbox.Enqueue(current.Seq+1, id, payload); err != nil {
+		if err := box.Enqueue(seq+int64(i)+1, id, payload); err != nil {
 			return 0, err
 		}
-		current.Seq++
 	}
+
+	mu.Lock()
+	defer mu.Unlock()
 	current.ActivityCursor = stream.Latest(events, current.ActivityCursor)
-	if err := state.Save(statePath, current); err != nil {
+	if err := consumeJournal(mediaFile, len(mediaRaw), "журнал медиа"); err != nil {
 		return 0, err
 	}
-	if len(media) > 0 {
-		if err := os.Remove(mediaPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return 0, fmt.Errorf("очистка журнала медиа: %w", err)
-		}
-	}
-	if len(health) > 0 {
-		if err := os.Remove(healthPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return 0, fmt.Errorf("очистка журнала сна и тренировок: %w", err)
-		}
+	if err := consumeJournal(healthFile, len(healthRaw), "журнал сна и тренировок"); err != nil {
+		return 0, err
 	}
 	lastCollected = len(all)
 	counts := map[string]int{}
@@ -433,15 +448,16 @@ func Heartbeat(appJSON string, nowMillis int64) error {
 	body["sent_at"] = now.UTC().Format(time.RFC3339)
 	body["delivered"] = isoTimes(current.Delivered)
 	body["collected"] = isoTimes(current.Collected)
-	body["pending"] = outbox.Size()
 	body["last_error"] = current.LastError
 	body["last_error_at"] = isoTime(current.LastErrorAt)
 	if healthStatus != "" {
 		body["health"] = json.RawMessage(healthStatus)
 	}
-	payload, err := publish.MarshalType(publish.TypeHeartbeat, uuid.NewString(), deviceID, now, body)
+	box, device := outbox, deviceID
 	sender, chat := publish.NewSender(baseURL, token), chatID
 	mu.Unlock()
+	body["pending"] = box.Size()
+	payload, err := publish.MarshalType(publish.TypeHeartbeat, uuid.NewString(), device, now, body)
 	if err != nil {
 		return err
 	}
@@ -486,49 +502,85 @@ func isoTimes(m map[string]int64) map[string]string {
 // per type and collection per kind, the queue, the last errors.
 func DeliveryStatus() string {
 	mu.Lock()
-	defer mu.Unlock()
-	pending := 0
-	if outbox != nil {
-		pending = outbox.Size()
-	}
-	data, _ := json.Marshal(map[string]any{
+	status := map[string]any{
 		"configured":           baseURL != "" && chatID != 0,
-		"delivered":            orEmpty(current.Delivered),
-		"collected":            orEmpty(current.Collected),
-		"pending":              pending,
+		"delivered":            copyTimes(current.Delivered),
+		"collected":            copyTimes(current.Collected),
 		"last_error":           current.LastError,
 		"last_error_at":        current.LastErrorAt,
 		"last_heartbeat_at":    current.LastHeartbeatAt,
 		"last_heartbeat_error": current.LastHeartbeatError,
-	})
+	}
+	box := outbox
+	mu.Unlock()
+	status["pending"] = queueSize(box)
+	data, _ := json.Marshal(status)
 	return string(data)
 }
 
-func orEmpty(m map[string]int64) map[string]int64 {
-	if m == nil {
-		return map[string]int64{}
+func queueSize(box *publish.Outbox) int {
+	if box == nil {
+		return 0
 	}
-	return m
+	return box.Size()
 }
 
-func readJournal(path, what string, parse func(string) (stream.Event, bool)) ([]stream.Event, error) {
-	f, err := os.Open(path)
+func copyTimes(m map[string]int64) map[string]int64 {
+	out := make(map[string]int64, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+func readWhole(path, what string) ([]byte, error) {
+	if path == "" {
+		return nil, nil
+	}
+	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", what, err)
 	}
-	defer f.Close()
+	return data, nil
+}
+
+func parseJournal(data []byte, parse func(string) (stream.Event, bool)) []stream.Event {
 	var out []stream.Event
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
-	for scanner.Scan() {
-		if ev, ok := parse(scanner.Text()); ok {
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if ev, ok := parse(line); ok {
 			out = append(out, ev)
 		}
 	}
-	return out, scanner.Err()
+	return out
+}
+
+func consumeJournal(path string, taken int, what string) error {
+	if taken == 0 {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("очистка: %s: %w", what, err)
+	}
+	if len(data) <= taken {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("очистка: %s: %w", what, err)
+		}
+		return nil
+	}
+	if err := os.WriteFile(path, data[taken:], 0o644); err != nil {
+		return fmt.Errorf("очистка: %s: %w", what, err)
+	}
+	return nil
 }
 
 func Summary() string {
@@ -548,11 +600,9 @@ func LastSnapshot() string {
 
 func Pending() int {
 	mu.Lock()
-	defer mu.Unlock()
-	if outbox == nil {
-		return 0
-	}
-	return outbox.Size()
+	box := outbox
+	mu.Unlock()
+	return queueSize(box)
 }
 
 func describe(s usage.Snapshot, queued int, configured, chatSet bool, sendErr error) string {

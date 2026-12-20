@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -78,5 +79,59 @@ func TestSenderReportsStatus(t *testing.T) {
 	err = NewSender(srv.URL, "wrong").Send([]byte("{}"))
 	if err == nil || Permanent(err) {
 		t.Fatalf("401 must be kept for retry, err = %v", err)
+	}
+}
+
+func TestTheQueueAnswersWhileItIsBeingSent(t *testing.T) {
+	box, err := NewOutbox(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		payload, _ := MarshalType(TypeActivity, "id", "dev", time.Unix(int64(i), 0), map[string]int{"n": i})
+		if err := box.Enqueue(int64(i+1), "id", payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sending := make(chan struct{})
+	release := make(chan struct{})
+	open := sync.OnceFunc(func() { close(release) })
+	defer open()
+	done := make(chan int, 1)
+	go func() {
+		first := true
+		sent, _ := box.Flush(func([]byte) error {
+			if first {
+				first = false
+				close(sending)
+				<-release
+			}
+			return nil
+		}, func(Delivery) { _ = box.Size() })
+		done <- sent
+	}()
+	<-sending
+	answered := make(chan int, 1)
+	go func() {
+		payload, _ := MarshalType(TypeUsage, "late", "dev", time.Unix(9, 0), map[string]int{"n": 9})
+		_ = box.Enqueue(9, "late", payload)
+		answered <- box.Size()
+	}()
+	select {
+	case n := <-answered:
+		if n != 3 {
+			t.Fatalf("size %d while sending, want 3", n)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the queue does not answer while a payload is on its way")
+	}
+	open()
+	select {
+	case sent := <-done:
+		if sent < 2 {
+			t.Fatalf("sent %d", sent)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a report that looks at the queue locks the send")
 	}
 }

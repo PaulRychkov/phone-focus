@@ -75,14 +75,12 @@ export interface LogEntry {
 
 export type CollectOption = 'events' | 'media' | 'health'
 
+export type Question = 'status' | 'snapshot' | 'checks' | 'delivery' | 'log'
+
 interface BridgeApi {
-  checks(): string
-  delivery(): string
-  log(limit: number, minLevel: string): string
+  ask(id: number, what: Question, limit: number, minLevel: string): void
   shareLog(): void
   openCheck(id: string): void
-  status(): string
-  snapshot(): string
   sampleNow(): void
   save(url: string, token: string, chat: string): void
   turnOff(): void
@@ -96,6 +94,8 @@ declare global {
     Bridge?: BridgeApi
     refresh?: () => void
     handleBack?: () => boolean
+    bridgeAnswer?: (id: number, raw: string) => void
+    cycleDone?: () => void
   }
 }
 
@@ -118,11 +118,45 @@ export const fallbackStatus: Status = {
   pending: 0,
 }
 
-function parse<T>(read: (bridge: BridgeApi) => string, empty: T): T {
+export const ANSWER_TIMEOUT_MS = 15_000
+
+const waiting = new Map<number, (raw: string | null) => void>()
+let nextQuestion = 1
+
+window.bridgeAnswer = (id, raw) => {
+  const settle = waiting.get(id)
+  if (!settle) return
+  waiting.delete(id)
+  settle(raw)
+}
+
+function ask(what: Question, limit = 0, minLevel = ''): Promise<string | null> {
   const bridge = window.Bridge
-  if (!bridge) return empty
+  if (!bridge) return Promise.resolve('')
+  const id = nextQuestion++
+  return new Promise((resolve) => {
+    const timer = window.setTimeout(() => {
+      waiting.delete(id)
+      resolve(null)
+    }, ANSWER_TIMEOUT_MS)
+    waiting.set(id, (raw) => {
+      window.clearTimeout(timer)
+      resolve(raw)
+    })
+    try {
+      bridge.ask(id, what, limit, minLevel)
+    } catch {
+      waiting.delete(id)
+      window.clearTimeout(timer)
+      resolve(null)
+    }
+  })
+}
+
+async function read<T>(what: Question, empty: T, limit = 0, minLevel = ''): Promise<T | undefined> {
+  const raw = await ask(what, limit, minLevel)
+  if (raw === null) return undefined
   try {
-    const raw = read(bridge)
     return raw ? (JSON.parse(raw) as T) : empty
   } catch {
     return empty
@@ -130,18 +164,47 @@ function parse<T>(read: (bridge: BridgeApi) => string, empty: T): T {
 }
 
 export const hasBridge = () => window.Bridge !== undefined
-export const readStatus = () => parse<Status>((b) => b.status(), fallbackStatus)
-export const readSnapshot = () => parse<Snapshot | null>((b) => b.snapshot(), null)
-export const readChecks = () => parse<Check[]>((b) => b.checks(), [])
-export const readDelivery = () => parse<Delivery | null>((b) => b.delivery(), null)
-export const readLog = (limit: number, minLevel: 'info' | 'warn') =>
-  parse<LogEntry[]>((b) => b.log(limit, minLevel), [])
+export const readStatus = () => read<Status>('status', fallbackStatus)
+export const readSnapshot = () => read<Snapshot | null>('snapshot', null)
+export const readChecks = () => read<Check[]>('checks', [])
+export const readDelivery = () => read<Delivery | null>('delivery', null)
+export const readLog = (limit: number, minLevel: 'info' | 'warn') => read<LogEntry[]>('log', [], limit, minLevel)
+
+const cycleWaiters = new Set<() => void>()
+
+window.cycleDone = () => {
+  const settled = [...cycleWaiters]
+  cycleWaiters.clear()
+  settled.forEach((settle) => settle())
+  window.refresh?.()
+}
+
+export const CYCLE_LIMIT_MS = 90_000
+
+function untilCycleEnds(): Promise<void> {
+  return new Promise((resolve) => {
+    const settle = () => {
+      window.clearTimeout(timer)
+      cycleWaiters.delete(settle)
+      resolve()
+    }
+    const timer = window.setTimeout(settle, CYCLE_LIMIT_MS)
+    cycleWaiters.add(settle)
+  })
+}
+
+function start(action: () => void): Promise<void> {
+  if (!window.Bridge) return Promise.resolve()
+  const ended = untilCycleEnds()
+  action()
+  return ended
+}
 
 export const bridge = {
   save: (url: string, token: string, chat: string) => window.Bridge?.save(url, token, chat),
   turnOff: () => window.Bridge?.turnOff(),
-  sampleNow: () => window.Bridge?.sampleNow(),
-  sendNow: () => window.Bridge?.openCheck('server'),
+  sampleNow: () => start(() => window.Bridge?.sampleNow()),
+  sendNow: () => start(() => window.Bridge?.openCheck('server')),
   setOption: (name: CollectOption, value: boolean) => window.Bridge?.setOption(name, value),
   openAppDetails: () => window.Bridge?.openAppDetails(),
   openBattery: () => window.Bridge?.openBattery(),

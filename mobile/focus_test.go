@@ -2,12 +2,15 @@ package focus
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestCollectQueuesUsageAndMediaOnce(t *testing.T) {
@@ -257,5 +260,81 @@ func TestNoChatIDKeepsQueue(t *testing.T) {
 	}
 	if Pending() != 1 || !strings.Contains(Summary(), "chat_id не задан") {
 		t.Fatalf("pending %d summary %q", Pending(), Summary())
+	}
+}
+
+func TestStatusIsReadWhileTheQueueIsBeingSent(t *testing.T) {
+	inside := make(chan struct{}, 64)
+	release := make(chan struct{})
+	open := sync.OnceFunc(func() { close(release) })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		inside <- struct{}{}
+		<-release
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	defer open()
+	dir := t.TempDir()
+	if err := Configure(srv.URL, "tok", "PKX110", 7, dir); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		raw := fmt.Sprintf("%d\t1\tcom.x%d\tA\n", 1000+i, i)
+		if _, err := Collect(raw, "", "Asia/Qyzylorda", int64(3000+i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	flushed := make(chan error, 1)
+	go func() { flushed <- Flush() }()
+	<-inside
+
+	read := make(chan struct{})
+	go func() {
+		_ = Pending()
+		_ = DeliveryStatus()
+		_ = Summary()
+		_ = LogTail(10, "")
+		_ = Configure(srv.URL, "tok", "PKX110", 7, dir)
+		close(read)
+	}()
+	select {
+	case <-read:
+	case <-time.After(2 * time.Second):
+		t.Fatal("status reads wait for the send to finish")
+	}
+	open()
+	select {
+	case err := <-flushed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the send never finished: the queue and the status are locked against each other")
+	}
+	if Pending() != 0 {
+		t.Fatalf("queue left %d", Pending())
+	}
+}
+
+func TestConfiguringAgainKeepsTheQueueAndState(t *testing.T) {
+	dir := t.TempDir()
+	if err := Configure("", "", "PKX110", 7, dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Collect("1000\t1\tcom.x\tA\n", "", "Asia/Qyzylorda", 3000); err != nil {
+		t.Fatal(err)
+	}
+	before := outbox
+	if err := Configure("http://example.invalid", "tok", "PKX110", 8, dir); err != nil {
+		t.Fatal(err)
+	}
+	if outbox != before {
+		t.Fatal("a second configure replaced the queue that a send may be using")
+	}
+	if ActivityCursor() != 1000 || Pending() != 1 {
+		t.Fatalf("cursor %d pending %d", ActivityCursor(), Pending())
+	}
+	if !strings.Contains(LogTail(10, ""), "chat_id 8") {
+		t.Fatalf("settings change is not logged: %s", LogTail(10, ""))
 	}
 }
