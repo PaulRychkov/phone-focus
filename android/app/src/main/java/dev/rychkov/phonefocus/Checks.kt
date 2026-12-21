@@ -285,7 +285,7 @@ object Checks {
                 Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).setData(Uri.parse("package:$pkg")),
                 Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
             )
-            "background" -> listOf(details)
+            "background" -> appBatteryPages(pkg) + batteryPages(context) + listOf(details)
             "data" -> listOf(
                 Intent(Settings.ACTION_IGNORE_BACKGROUND_DATA_RESTRICTIONS_SETTINGS).setData(Uri.parse("package:$pkg")),
                 details,
@@ -302,7 +302,7 @@ object Checks {
                 }
                 add(details)
             }
-            "autostart" -> listOf(details) + batteryPages(context) + autostartIntents()
+            "autostart" -> startupLists(context) + autostartIntents() + listOf(details)
             "night" -> listOf(Intent(Intent.ACTION_POWER_USAGE_SUMMARY), details)
             else -> listOf(details)
         }
@@ -316,6 +316,23 @@ object Checks {
             .putExtra("title", context.getString(R.string.app_name))
             .putExtra("pkgName", context.packageName)
     }
+
+    private fun appBatteryPages(pkg: String): List<Intent> = listOf(
+        "android.settings.VIEW_ADVANCED_POWER_USAGE_DETAIL" to "com.android.settings.fuelgauge.AdvancedPowerUsageDetailActivity",
+        "android.settings.APP_BATTERY_SETTINGS" to "com.android.settings.Settings\$AppBatteryUsageActivity",
+    ).map { (action, cls) ->
+        Intent(action).setComponent(ComponentName("com.android.settings", cls)).setData(Uri.parse("package:$pkg"))
+    }
+
+    private fun startupLists(context: Context): List<Intent> {
+        val pages = runCatching { SettingsPages.listed(context) }.getOrNull() ?: return emptyList()
+        return (0 until pages.length()).map { pages.getString(it) }
+            .filter { page -> startupListWords.any { page.lowercase().contains(it) } }
+            .mapNotNull { ComponentName.unflattenFromString(it) }
+            .map { Intent().setComponent(it) }
+    }
+
+    private val startupListWords = listOf("startupapplist", "chainlaunchapplist", "autostartmanagement", "bgstartupmanager")
 
     private fun autostartIntents(): List<Intent> = listOf(
         "com.coloros.safecenter" to "com.coloros.safecenter.permission.startup.StartupAppListActivity",

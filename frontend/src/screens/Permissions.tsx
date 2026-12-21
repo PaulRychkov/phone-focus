@@ -19,7 +19,7 @@ const SECTIONS: Array<{ kind: CheckKind; title: string; note?: string }> = [
 ]
 
 const PHONE_STEPS: Record<string, string> = {
-  autostart: 'Где включить: «Открыть настройки» откроет страницу Focus → «Использование батареи» → включи «Разрешить автозапуск» и «Разрешить фоновую активность». Потом вернись и нажми «Проверить».',
+  autostart: 'Где включить: «Автозапуск» откроет список приложений — включи в нём Focus. «Фоновая активность» откроет батарею Focus — включи «Разрешить фоновую активность». Потом вернись и нажми «Проверить».',
   night: 'Где выключить: «Открыть настройки» откроет настройки батареи → «Дополнительные настройки» → выключи «Оптимизация в режиме сна».',
 }
 
@@ -47,27 +47,32 @@ interface PermissionsProps {
 export function Permissions({ data, open, refresh }: PermissionsProps) {
   const { checks, delivery } = data
   const [testing, setTesting] = useState(false)
-  const act = (check: Check) => {
-    if (check.id === 'server') return open('delivery')
-    bridge.openCheck(check.id)
+  const act = (check: Check, id = check.id) => {
+    if (id === 'server') return open('delivery')
+    bridge.openCheck(id)
     window.setTimeout(refresh, SETTLE_MS)
   }
   const actions = (check: Check) => {
     const kind = checkKind(check)
     const buttons = []
-    if (kind === 'phone') {
+    if (kind === 'phone' && check.id === 'autostart') {
+      buttons.push(
+        <Button key="open" size="sm" onClick={() => act(check)}>
+          Автозапуск
+        </Button>,
+        <Button key="background" size="sm" onClick={() => act(check, 'background')}>
+          Фоновая активность
+        </Button>,
+        <Button key="test" size="sm" variant="filled" onClick={() => setTesting(true)} data-testid="autostart-test">
+          Проверить
+        </Button>,
+      )
+    } else if (kind === 'phone') {
       buttons.push(
         <Button key="open" size="sm" onClick={() => act(check)}>
           Открыть настройки
         </Button>,
       )
-      if (check.id === 'autostart') {
-        buttons.push(
-          <Button key="test" size="sm" variant="filled" onClick={() => setTesting(true)} data-testid="autostart-test">
-            Проверить
-          </Button>,
-        )
-      }
     } else if (check.state !== 'ok') {
       buttons.push(
         <Button key="fix" size="sm" onClick={() => act(check)}>
