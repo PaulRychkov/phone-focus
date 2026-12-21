@@ -280,8 +280,8 @@ class MainActivity : Activity() {
                 "server" -> SamplerService.cycleAsync(app, "manual")
                 "health", "health_sleep", "health_exercise", "health_steps", "health_heart", "health_body", "health_background" -> requestHealth()
                 "health_sleep_data" -> runOnUiThread { open(HealthSync.homeIntent()) }
-                "health_data", "health_workout_data", "health_body_data" -> runOnUiThread {
-                    val band = packageManager.getLaunchIntentForPackage("com.xiaomi.wearable")
+                "health_data", "health_workout_data", "health_body_data", "band_sync" -> runOnUiThread {
+                    val band = packageManager.getLaunchIntentForPackage(HealthSync.BAND_APP)
                     if (band != null) open(band) else openFirst(HealthSync.settingsIntents(this@MainActivity))
                 }
                 "notifications" -> runOnUiThread {

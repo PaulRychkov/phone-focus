@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { calls, slowBridge } from './fakeBridge'
+import { healthy } from './fixtures'
 import { launch, shot, VIEW_TITLES } from './helpers'
 
 test('everything works: one sentence, last delivery, summary and one action', async ({ page }) => {
@@ -97,4 +98,43 @@ test('opened outside the phone the page says there is no data', async ({ page })
   await page.goto('/')
   await expect(page.getByTestId('status')).toHaveText('Открыто вне телефона')
   await expect(page.getByTestId('measure-now')).toBeVisible()
+})
+
+test('band data not passed on: the day says the new sleep and workouts are still on the band and opens Mi Fitness', async ({ page }) => {
+  const scenario = healthy()
+  scenario.checks = [
+    ...scenario.checks,
+    {
+      id: 'band_sync',
+      title: 'Передача с браслета',
+      state: 'warn',
+      detail:
+        'Mi Fitness не передавал данные браслета с 13.12 22:00: он передаёт их, только пока открыт, и сон с тренировками после этого ещё на браслете. Открой Mi Fitness, а чтобы он передавал сам, разреши ему в настройках батареи работу в фоне и автозапуск',
+      action: 'Открыть',
+      required: false,
+    },
+  ]
+  await launch(page, scenario)
+  const row = page.getByTestId('band-stale')
+  await expect(row).toContainText('Новые данные ещё на браслете')
+  await expect(row).toContainText('Mi Fitness не передавал данные браслета с 13 декабря, 22:00: он передаёт их, только пока открыт, и сон с тренировками после этого ещё на браслете.')
+  await expect(row).not.toContainText('автозапуск')
+  await page.getByRole('button', { name: 'Открыть Mi Fitness' }).scrollIntoViewIfNeeded()
+  await shot(page, 'home-band-stale')
+  await page.getByRole('button', { name: 'Открыть Mi Fitness' }).click()
+  expect(await calls(page)).toContainEqual(['openCheck', 'band_sync'])
+  await expect(page.getByTestId('status')).toHaveText('Всё работает')
+  await page.getByTestId('open-permissions').click()
+  await expect(page.getByTestId('check-band_sync').getByRole('button', { name: 'Открыть' })).toBeVisible()
+})
+
+test('band data passed on recently: nothing about the band on the day', async ({ page }) => {
+  const scenario = healthy()
+  scenario.checks = [
+    ...scenario.checks,
+    { id: 'band_sync', title: 'Передача с браслета', state: 'ok', detail: 'Mi Fitness передал данные 15.12 13:40', action: '', required: false },
+  ]
+  await launch(page, scenario)
+  await expect(page.getByTestId('band-stale')).toHaveCount(0)
+  await expect(page.getByTestId('status')).toHaveText('Всё работает')
 })

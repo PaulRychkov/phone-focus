@@ -48,7 +48,9 @@ object HealthSync {
     private const val PAGE = 500
     private const val MANAGE_PERMISSIONS = "android.health.connect.action.MANAGE_HEALTH_PERMISSIONS"
     private const val PROBE_MS = 2L * 24 * 60 * 60 * 1000
-    private const val BAND_APP = "com.xiaomi.wearable"
+    const val BAND_APP = "com.xiaomi.wearable"
+    private const val BAND_WRITTEN = "band_written_ms"
+    private const val BAND_STALE_MS = 12L * 60 * 60 * 1000
 
     private val sleep = HealthPermission.getReadPermission(SleepSessionRecord::class)
     private val exercise = HealthPermission.getReadPermission(ExerciseSessionRecord::class)
@@ -202,8 +204,39 @@ object HealthSync {
         if (seen != null && sleep in granted) out += sleepData(seen, steps2d > 0 || heart2d > 0)
         if (seen != null && exercise in granted) out += workoutData(seen)
         if (seen != null && seen.has("body") && bodyPermissions.any { it in granted }) out += bodyData(seen)
+        bandSync(context, System.currentTimeMillis())?.let { out += it }
         return out
     }
+
+    fun bandWrittenAt(context: Context): Long =
+        context.getSharedPreferences(SamplerService.PREFS, Context.MODE_PRIVATE).getLong(BAND_WRITTEN, 0L)
+
+    fun bandStale(context: Context, now: Long): Boolean {
+        val written = bandWrittenAt(context)
+        return written > 0L && now - written > BAND_STALE_MS && bandVersion(context).isNotEmpty()
+    }
+
+    private fun bandSync(context: Context, now: Long): Checks.Check? {
+        val written = bandWrittenAt(context)
+        if (written == 0L || bandVersion(context).isEmpty()) return null
+        if (!bandStale(context, now)) {
+            return Checks.Check("band_sync", "Передача с браслета", Checks.OK, "Mi Fitness передал данные ${moment(written)}", "", false)
+        }
+        return Checks.Check(
+            "band_sync", "Передача с браслета", Checks.WARN,
+            "Mi Fitness не передавал данные браслета с ${moment(written)}: он передаёт их, только пока открыт, и сон с тренировками после этого ещё на браслете. " +
+                "Открой Mi Fitness, а чтобы он передавал сам, разреши ему в настройках батареи работу в фоне и автозапуск",
+            "Открыть", false,
+        )
+    }
+
+    private fun noteBandWrites(context: Context, written: Sequence<Metadata>) {
+        val latest = written.filter { it.dataOrigin.packageName == BAND_APP }.maxOfOrNull { it.lastModifiedTime.toEpochMilli() } ?: return
+        val prefs = context.getSharedPreferences(SamplerService.PREFS, Context.MODE_PRIVATE)
+        if (latest > prefs.getLong(BAND_WRITTEN, 0L)) prefs.edit().putLong(BAND_WRITTEN, latest).apply()
+    }
+
+    private fun moment(ms: Long): String = SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(ms))
 
     private fun bodyPermission(granted: Set<String>): Checks.Check {
         val missing = body.filter { it.permission !in granted }
@@ -312,8 +345,11 @@ object HealthSync {
                 for (m in measures) figures[m] = m.found(c, TimeRangeFilter.between(since, Instant.ofEpochMilli(now)))
             }
         }.exceptionOrNull()
-        if (failure == null) remember(context, sleeps, workouts, figures)
-        if (withProbe || now - lastProbeMs > PROBE_EVERY_MS) {
+        if (failure == null) {
+            remember(context, sleeps, workouts, figures)
+            noteBandWrites(context, sleeps.asSequence().map { it.metadata } + workouts.asSequence().map { it.metadata } + figures.values.asSequence().flatten().map { it.metadata })
+        }
+        if (withProbe || now - lastProbeMs > PROBE_EVERY_MS || bandStale(context, now)) {
             lastProbe = probe(context, c, granted, now)
             lastProbeMs = now
         }
@@ -384,11 +420,13 @@ object HealthSync {
                     val found = readAll(c, StepsRecord::class, range)
                     stepRecords = found.size
                     found.forEach { origins += it.metadata.dataOrigin.packageName }
+                    noteBandWrites(context, found.asSequence().map { it.metadata })
                 }
                 if (heartRate in granted) {
                     val found = readAll(c, HeartRateRecord::class, range)
                     heartRecords = found.size
                     found.forEach { origins += it.metadata.dataOrigin.packageName }
+                    noteBandWrites(context, found.asSequence().map { it.metadata })
                 }
             }
         }.exceptionOrNull()

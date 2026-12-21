@@ -23,6 +23,7 @@ object Exits {
     private const val KEPT = 8
     private const val TEXT_LIMIT = 200
     private const val SURVIVAL_MS = 3L * 60 * 1000
+    private const val HELD_DOWN_MS = 20L * 60 * 1000
 
     private enum class Comeback { NOT_STOPPED, BY_ITSELF, OPENED }
 
@@ -44,14 +45,17 @@ object Exits {
             for (exit in fresh) Focus.log("warn", "exit", "${moment(exit.timestamp)} приложение остановлено: ${text(exit)}")
             val last = fresh.lastOrNull() ?: return
             val edit = saved.edit().putLong(SEEN, last.timestamp)
-            when (startAfterForceStop(context)) {
+            when (comeback(context, last)) {
                 Comeback.BY_ITSELF -> {
                     edit.putLong(SURVIVED, last.timestamp)
-                    Focus.log("warn", "exit", "${moment(last.timestamp)} телефон остановил приложение целиком, оно вернулось само")
+                    Focus.log("warn", "exit", "${moment(last.timestamp)} телефон остановил приложение, оно вернулось само")
                 }
                 Comeback.OPENED -> {
                     edit.putLong(FORCED, last.timestamp)
-                    Focus.log("error", "exit", "${moment(last.timestamp)} телефон остановил приложение целиком, и сбор стоял, пока его не открыли")
+                    Focus.log(
+                        "error", "exit",
+                        "${moment(last.timestamp)} телефон остановил приложение и не давал ему запуститься ${downtime(System.currentTimeMillis() - last.timestamp)}, пока его не открыли",
+                    )
                 }
                 Comeback.NOT_STOPPED -> Unit
             }
@@ -103,16 +107,34 @@ object Exits {
             .getHistoricalProcessExitReasons(context.packageName, 0, 0)
             .filter { it.processName == context.packageName }
 
-    private fun startAfterForceStop(context: Context): Comeback {
+    private fun comeback(context: Context, exit: ApplicationExitInfo): Comeback {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return Comeback.NOT_STOPPED
         val start = context.getSystemService(ActivityManager::class.java)
             .getHistoricalProcessStartReasons(1)
             .firstOrNull() ?: return Comeback.NOT_STOPPED
+        val opened = start.reason in openedByPerson
+        if (start.wasForceStopped()) return if (opened) Comeback.OPENED else Comeback.BY_ITSELF
+        if (!Lifecycle.on(context) || !stoppedBySystem(exit)) return Comeback.NOT_STOPPED
         return when {
-            !start.wasForceStopped() -> Comeback.NOT_STOPPED
-            start.reason in openedByPerson -> Comeback.OPENED
-            else -> Comeback.BY_ITSELF
+            !opened -> Comeback.BY_ITSELF
+            System.currentTimeMillis() - exit.timestamp > HELD_DOWN_MS -> Comeback.OPENED
+            else -> Comeback.NOT_STOPPED
         }
+    }
+
+    @TargetApi(Build.VERSION_CODES.R)
+    private fun stoppedBySystem(exit: ApplicationExitInfo): Boolean = when (exit.reason) {
+        ApplicationExitInfo.REASON_OTHER,
+        ApplicationExitInfo.REASON_LOW_MEMORY,
+        ApplicationExitInfo.REASON_FREEZER,
+        ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> true
+        ApplicationExitInfo.REASON_SIGNALED -> !(exit.description ?: "").startsWith("exit_self")
+        else -> false
+    }
+
+    private fun downtime(ms: Long): String {
+        val minutes = ms / 60000
+        return if (minutes < 60) "$minutes мин" else "${minutes / 60} ч ${minutes % 60} мин"
     }
 
     @TargetApi(Build.VERSION_CODES.R)

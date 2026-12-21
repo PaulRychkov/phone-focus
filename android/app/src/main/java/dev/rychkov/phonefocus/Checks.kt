@@ -161,7 +161,7 @@ object Checks {
         val stopped = Exits.forceStoppedAt(context)
         val survived = Exits.survivedAt(context)
         val (state, detail) = when {
-            stopped > survived -> MISSING to "включите автозапуск и работу в фоне: ${time(stopped)} телефон остановил Focus целиком, и сбор встал"
+            stopped > survived -> MISSING to "включи автозапуск и работу в фоне: ${time(stopped)} телефон остановил Focus и не давал ему запуститься, пока его не открыли, — всё это время сбор стоял"
             survived > 0L -> OK to "после закрытия ${time(survived)} сбор продолжился"
             else -> UNKNOWN to "включите автозапуск и работу в фоне в настройках батареи приложения: сам Android это состояние не сообщает"
         }

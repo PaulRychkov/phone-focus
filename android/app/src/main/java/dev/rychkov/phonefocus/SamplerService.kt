@@ -191,6 +191,7 @@ class SamplerService : Service() {
                         Focus.log("error", "health", "Health Connect не прочитан: ${it.javaClass.simpleName}: ${it.message ?: ""}")
                         -1
                     }
+                    runCatching { BandNudge.update(context, started) }
                 }
                 val events = collectStream(context, started, usage)
                 var sendError = ""

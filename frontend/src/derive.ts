@@ -5,17 +5,21 @@ import { categoryName, DISTRACTING_CATEGORIES } from './labels'
 
 export const RUNTIME_CHECKS = new Set(['service', 'server'])
 
-const QUIET_WHEN_OK = new Set(['service', 'server', 'health_sleep_data', 'health_workout_data', 'health_body_data'])
+const QUIET_WHEN_OK = new Set(['service', 'server', 'health_sleep_data', 'health_workout_data', 'health_body_data', 'band_sync'])
+
+const OPENS_APP = new Set(['health_data', 'health_sleep_data', 'health_workout_data', 'health_body_data', 'band_sync'])
 
 export const isProblem = (check: Check) => check.state === 'missing' || check.state === 'warn'
 
+const SHOWN_WITH_THE_DAY = new Set(['band_sync'])
+
 export function findProblems(checks: Check[]): Check[] {
   const rank = (check: Check) => (check.state === 'missing' ? 0 : 1)
-  return checks.filter(isProblem).sort((a, b) => rank(a) - rank(b))
+  return checks.filter((check) => isProblem(check) && !SHOWN_WITH_THE_DAY.has(check.id)).sort((a, b) => rank(a) - rank(b))
 }
 
 export function actionLabel(check: Check): string {
-  if (check.state === 'unknown') return 'Открыть'
+  if (check.state === 'unknown' || OPENS_APP.has(check.id)) return 'Открыть'
   return RUNTIME_CHECKS.has(check.id) ? 'Исправить' : 'Разрешить'
 }
 
@@ -60,6 +64,12 @@ function localize(detail: string): string {
 export function checkDetail(check: Check, delivery: Delivery | null): string {
   if (check.id === 'server' && delivery) return deliveryDetail(delivery)
   return sentence(localize(check.detail))
+}
+
+export function leadSentence(check: Check): string {
+  const text = localize(check.detail)
+  const end = text.indexOf('. ')
+  return sentence(end > 0 ? text.slice(0, end) : text)
 }
 
 export function statusSentence(problems: Check[]): string {

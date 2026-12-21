@@ -5,4 +5,7 @@
     <string name="notif_title">Focus следит за использованием</string>
     <string name="notif_text">Замер раз в 10 минут</string>
     <string name="media_watcher_name">Focus: что играет</string>
+    <string name="band_channel_name">Данные браслета</string>
+    <string name="band_nudge_title">Сон и тренировки ещё на браслете</string>
+    <string name="band_nudge_text">Mi Fitness не передавал их с %1$s: он передаёт данные, только пока открыт. Нажми — он откроется и передаст, а Focus отправит их в бот</string>
 </resources>
