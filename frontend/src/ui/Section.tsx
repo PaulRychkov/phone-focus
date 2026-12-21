@@ -5,11 +5,12 @@ interface SectionProps {
   count?: number
   leading?: ReactNode
   action?: ReactNode
+  note?: ReactNode
   list?: boolean
   children: ReactNode
 }
 
-export function Section({ title, count, leading, action, list = true, children }: SectionProps) {
+export function Section({ title, count, leading, action, note, list = true, children }: SectionProps) {
   const id = useId()
   return (
     <section aria-labelledby={id} className="mt-6">
@@ -23,6 +24,7 @@ export function Section({ title, count, leading, action, list = true, children }
         </h2>
         {action}
       </div>
+      {note && <p className="px-4 pb-2 text-secondary text-muted">{note}</p>}
       {list ? <div role="list">{children}</div> : children}
     </section>
   )

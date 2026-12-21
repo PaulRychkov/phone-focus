@@ -47,7 +47,7 @@ test('pages stack: back from the page opened from another page returns to it', a
   await expect(page.getByRole('region', { name: 'Доставка' })).toBeVisible()
   await page.getByTestId('back').last().click()
   await expect(page.getByRole('region', { name: 'Доставка' })).toHaveCount(0)
-  await expect(page.getByRole('region', { name: 'Разрешения' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Разрешения', exact: true })).toBeVisible()
   await page.getByTestId('back').click()
   await expect(page.getByTestId('status')).toBeVisible()
 })
@@ -59,7 +59,7 @@ test('the back arrow and Escape work like the system button', async ({ page }) =
   await expect(page.getByRole('region', { name: 'Статистика' })).toHaveCount(0)
   await visit(page, 'permissions')
   await page.keyboard.press('Escape')
-  await expect(page.getByRole('region', { name: 'Разрешения' })).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Разрешения', exact: true })).toHaveCount(0)
 })
 
 test('the page below keeps its scroll position and typed values after a sub-page', async ({ page }) => {
@@ -125,7 +125,7 @@ test('a phone core that stops answering never freezes the page', async ({ page }
   await expect(page.getByTestId('measure-now')).toBeEnabled()
 
   await page.getByTestId('open-permissions').click()
-  await expect(page.getByRole('region', { name: 'Разрешения' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Разрешения', exact: true })).toBeVisible()
   expect(await back(page)).toBe(true)
   await expect(page.getByTestId('status')).toBeVisible()
 

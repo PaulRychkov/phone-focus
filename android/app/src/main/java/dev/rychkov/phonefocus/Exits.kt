@@ -6,6 +6,8 @@ import android.app.ApplicationExitInfo
 import android.app.ApplicationStartInfo
 import android.content.Context
 import android.os.Build
+import android.os.Process
+import android.os.SystemClock
 import focus.Focus
 import org.json.JSONArray
 import org.json.JSONObject
@@ -22,7 +24,11 @@ object Exits {
     private const val SURVIVED = "close_survived_ms"
     private const val KEPT = 8
     private const val TEXT_LIMIT = 200
-    private const val SURVIVAL_MS = 3L * 60 * 1000
+    private const val SURVIVAL_MS = 30L * 60 * 1000
+    private const val FROZEN = "frozen_from_ms"
+    private const val FROZEN_UNTIL = "frozen_until_ms"
+    const val FROZEN_GAP_MS = 25L * 60 * 1000
+    private const val LAST_CYCLE_ELAPSED = "last_cycle_elapsed_ms"
     private const val HELD_DOWN_MS = 20L * 60 * 1000
 
     private enum class Comeback { NOT_STOPPED, BY_ITSELF, OPENED }
@@ -52,6 +58,7 @@ object Exits {
                 }
                 Comeback.OPENED -> {
                     edit.putLong(FORCED, last.timestamp)
+                    Night.noteStop(context, last.timestamp)
                     Focus.log(
                         "error", "exit",
                         "${moment(last.timestamp)} телефон остановил приложение и не давал ему запуститься ${downtime(System.currentTimeMillis() - last.timestamp)}, пока его не открыли",
@@ -75,10 +82,29 @@ object Exits {
         val saved = prefs(context)
         val closed = saved.getLong(CLOSED, 0L)
         if (closed == 0L || saved.getLong(SURVIVED, 0L) >= closed) return
-        if (now - closed < SURVIVAL_MS || saved.getLong(OPENED, 0L) >= closed) return
+        if (now - closed < SURVIVAL_MS || saved.getLong(OPENED, 0L) >= closed || saved.getLong(FROZEN, 0L) >= closed) return
         saved.edit().putLong(SURVIVED, closed).apply()
         Focus.log("info", "exit", "закрытие ${moment(closed)} сбор не остановило")
     }
+
+    fun noteGap(context: Context, now: Long): Long {
+        val saved = prefs(context)
+        val elapsed = SystemClock.elapsedRealtime()
+        val previous = saved.getLong(LAST_CYCLE_ELAPSED, -1L)
+        saved.edit().putLong(LAST_CYCLE_ELAPSED, elapsed).apply()
+        if (previous < 0L || previous > elapsed || Process.getStartElapsedRealtime() > previous || !Lifecycle.on(context)) return -1L
+        val gap = elapsed - previous
+        if (gap < FROZEN_GAP_MS) return gap
+        val from = now - gap
+        saved.edit().putLong(FROZEN, from).putLong(FROZEN_UNTIL, now).apply()
+        Night.noteStop(context, from)
+        Focus.log("error", "exit", "замеры стояли с ${moment(from)} до ${moment(now)}: приложение было запущено, но телефон не давал ему работать в фоне")
+        return gap
+    }
+
+    fun frozenAt(context: Context): Long = prefs(context).getLong(FROZEN, 0L)
+
+    fun frozenUntil(context: Context): Long = prefs(context).getLong(FROZEN_UNTIL, 0L)
 
     fun forceStoppedAt(context: Context): Long = prefs(context).getLong(FORCED, 0L)
 

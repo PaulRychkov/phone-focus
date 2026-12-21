@@ -64,7 +64,7 @@ test('many problems: the list is capped and leads to the permissions page', asyn
   await shot(page, 'home-many')
   await shot(page, 'home-many', true)
   await page.getByTestId('problems').getByRole('button', { name: 'Ещё 3' }).click()
-  await expect(page.getByRole('region', { name: 'Разрешения' })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'Разрешения', exact: true })).toBeVisible()
 })
 
 test('delivery error: the problem row leads to the delivery page', async ({ page }) => {

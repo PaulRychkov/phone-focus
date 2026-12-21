@@ -25,6 +25,50 @@ export function actionLabel(check: Check): string {
 
 export const showsDetailWhenOk = (check: Check) => QUIET_WHEN_OK.has(check.id)
 
+export type CheckKind = 'permission' | 'phone' | 'data'
+
+const PHONE_SETTINGS = new Set(['autostart', 'night'])
+
+export function checkKind(check: Check): CheckKind {
+  if (PHONE_SETTINGS.has(check.id)) return 'phone'
+  if (QUIET_WHEN_OK.has(check.id)) return 'data'
+  return 'permission'
+}
+
+const FEMININE = new Set(['night'])
+
+export function statusWord(check: Check): string {
+  if (checkKind(check) === 'phone') {
+    if (check.state === 'ok') return 'Работает'
+    if (check.state === 'unknown') return FEMININE.has(check.id) ? 'Не проверена' : 'Не проверен'
+    return 'Не работает'
+  }
+  if (check.state === 'ok') return check.id === 'health' ? 'Установлен' : 'Выдано'
+  if (check.state === 'unknown') return 'Не проверено'
+  return check.id === 'health' ? 'Не установлен' : 'Не выдано'
+}
+
+export function explanation(check: Check, delivery: Delivery | null): string {
+  if (checkKind(check) !== 'phone') return checkDetail(check, delivery)
+  const text = localize(check.detail)
+  const colon = text.indexOf(': ')
+  return sentence(colon > 0 && colon < 16 ? text.slice(colon + 2) : text)
+}
+
+export function permissionsSummary(checks: Check[]): string {
+  const permissions = checks.filter((check) => checkKind(check) === 'permission')
+  const missing = permissions.filter((check) => check.state !== 'ok')
+  const first = missing.length === 0
+    ? `Все разрешения Android выданы: ${permissions.length} из ${permissions.length}.`
+    : `Не выдано: ${missing.map((check) => quietTitle(check.title)).join(', ')}.`
+  const phone = checks
+    .filter((check) => checkKind(check) === 'phone')
+    .map((check) => `${quietTitle(check.title)} — ${lowerFirst(statusWord(check))}`)
+  return phone.length === 0 ? first : `${first} ${sentence(phone.join(', '))}`
+}
+
+const quietTitle = (title: string) => (/^[A-Z]/.test(title) ? title : lowerFirst(title))
+
 export function queueText(pending: number): string {
   return pending === 0 ? 'Очередь пуста' : `В очереди: ${countOf(pending, ['пакет', 'пакета', 'пакетов'])}`
 }

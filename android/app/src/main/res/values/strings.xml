@@ -6,6 +6,9 @@
     <string name="notif_text">Замер раз в 10 минут</string>
     <string name="media_watcher_name">Focus: что играет</string>
     <string name="band_channel_name">Данные браслета</string>
+    <string name="checks_channel_name">Проверка настроек</string>
+    <string name="autostart_passed_title">Автозапуск работает</string>
+    <string name="autostart_passed_text">Focus закрылся для проверки и через %1$d с сам запустился снова. Сбор продолжается.</string>
     <string name="band_nudge_title">Сон и тренировки ещё на браслете</string>
     <string name="band_nudge_text">Mi Fitness не передавал их с %1$s: он передаёт данные, только пока открыт. Нажми — он откроется и передаст, а Focus отправит их в бот</string>
 </resources>

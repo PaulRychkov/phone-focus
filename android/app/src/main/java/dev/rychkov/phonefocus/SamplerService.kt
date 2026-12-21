@@ -180,6 +180,7 @@ class SamplerService : Service() {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             try {
                 configure(context)
+                Night.note(context, started, Exits.noteGap(context, started))
                 prefs.edit().putLong(LAST_SAMPLE, started).apply()
                 Exits.noteSurvival(context, started)
                 val checks = Checks.all(context)
@@ -245,6 +246,8 @@ class SamplerService : Service() {
                 )
                 .put("checks", Checks.json(checks))
                 .put("exits", Exits.json(context))
+                .put("settings_pages", runCatching { SettingsPages.listed(context) }.getOrDefault(JSONArray()))
+                .put("opened_pages", SettingsPages.opened(context))
                 .put("journal", JSONArray(runCatching { Focus.logTail(JOURNAL_LINES, "warn") }.getOrDefault("[]").ifEmpty { "[]" }))
         }
 

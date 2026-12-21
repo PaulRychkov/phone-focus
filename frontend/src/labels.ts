@@ -1,4 +1,4 @@
-import type { CheckState, LogLevel } from './bridge'
+import type { LogLevel } from './bridge'
 
 export const CATEGORY_NAMES: Record<string, string> = {
   work: 'Работа',
@@ -51,13 +51,6 @@ export const LOG_LEVEL_WORDS: Record<LogLevel, string> = {
   info: '',
   warn: 'Предупреждение',
   error: 'Ошибка',
-}
-
-export const CHECK_STATE_WORDS: Record<CheckState, string> = {
-  ok: 'В порядке',
-  missing: 'Нужно исправить',
-  warn: 'Желательно исправить',
-  unknown: 'Проверьте вручную',
 }
 
 export const categoryName = (id: string) => CATEGORY_NAMES[id] ?? CATEGORY_NAMES.other

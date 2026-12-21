@@ -61,7 +61,7 @@ object Checks {
         out += exactAlarms(context)
         out += unusedApp(context)
         out += autostart(context)
-        if (colorOs()) out += nightOptimization()
+        if (colorOs()) out += nightOptimization(context)
         out += service(context)
         out += server()
         return out
@@ -159,11 +159,19 @@ object Checks {
 
     private fun autostart(context: Context): Check {
         val stopped = Exits.forceStoppedAt(context)
+        val frozen = Exits.frozenAt(context)
         val survived = Exits.survivedAt(context)
+        val passed = SelfStart.passedAt(context)
+        val failed = SelfStart.failedAt(context)
+        val good = maxOf(survived, passed)
+        val bad = maxOf(stopped, frozen, failed)
         val (state, detail) = when {
-            stopped > survived -> MISSING to "включи автозапуск и работу в фоне: ${time(stopped)} телефон остановил Focus и не давал ему запуститься, пока его не открыли, — всё это время сбор стоял"
-            survived > 0L -> OK to "после закрытия ${time(survived)} сбор продолжился"
-            else -> UNKNOWN to "включите автозапуск и работу в фоне в настройках батареи приложения: сам Android это состояние не сообщает"
+            good > bad && good == passed -> OK to "работает: проверено ${time(passed)} — Focus закрылся и сам запустился снова"
+            good > bad -> OK to "работает: ${time(survived)} телефон остановил Focus, и он сам продолжил сбор"
+            bad > 0L && bad == failed -> MISSING to "не работает: проверка ${time(SelfStart.testedAt(context))} — Focus закрылся и сам не запустился. Включи «Автозапуск» в настройках приложения и проверь снова"
+            bad > 0L && bad == frozen -> MISSING to "не работает: с ${time(frozen)} до ${time(Exits.frozenUntil(context))} телефон не давал Focus работать в фоне, сбор стоял. Включи «Автозапуск» и «Разрешить фоновую активность» и нажми «Проверить»"
+            bad > 0L -> MISSING to "не работает: ${time(stopped)} телефон остановил Focus и не давал ему запуститься, пока его не открыли. Включи «Автозапуск» и нажми «Проверить»"
+            else -> UNKNOWN to "не проверен: Android не сообщает эту настройку. Включи «Автозапуск» и нажми «Проверить» — Focus закроется и должен сам запуститься через полминуты"
         }
         return Check("autostart", "Автозапуск", state, detail, "Открыть", true)
     }
@@ -171,11 +179,16 @@ object Checks {
     private fun colorOs(): Boolean =
         listOf("oneplus", "oppo", "realme").any { it == (Build.MANUFACTURER ?: "").lowercase(Locale.ROOT) }
 
-    private fun nightOptimization() = Check(
-        "night", "Ночная оптимизация батареи", UNKNOWN,
-        "OnePlus ночью сам закрывает фоновые приложения: Настройки → Батарея → Дополнительно → выключи «Оптимизация в режиме сна»",
-        "Открыть", true,
-    )
+    private fun nightOptimization(context: Context): Check {
+        val passed = Night.passedAt(context)
+        val failed = Night.failedAt(context)
+        val (state, detail) = when {
+            passed > failed -> OK to "работает: ночь до ${time(passed)} прошла без остановок сбора"
+            failed > 0L -> MISSING to "не работает: ночью ${time(failed)} телефон остановил сбор. Выключи «Оптимизация в режиме сна» в дополнительных настройках батареи"
+            else -> UNKNOWN to "не проверена: Android не сообщает эту настройку, Focus проверит её сам этой ночью"
+        }
+        return Check("night", "Ночная оптимизация батареи", state, detail, "Открыть", true)
+    }
 
     private fun service(context: Context): Check {
         val prefs = context.getSharedPreferences(SamplerService.PREFS, Context.MODE_PRIVATE)
@@ -289,8 +302,8 @@ object Checks {
                 }
                 add(details)
             }
-            "autostart" -> batteryPages(context) + autostartIntents() + details
-            "night" -> listOf(Intent(Intent.ACTION_POWER_USAGE_SUMMARY), Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS), details)
+            "autostart" -> listOf(details) + batteryPages(context) + autostartIntents()
+            "night" -> listOf(Intent(Intent.ACTION_POWER_USAGE_SUMMARY), details)
             else -> listOf(details)
         }
     }

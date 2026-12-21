@@ -38,7 +38,7 @@ export async function settle(page: Page): Promise<void> {
 export async function visit(page: Page, view: View): Promise<void> {
   if (view === 'home') return
   await page.getByTestId(`open-${view}`).click()
-  await expect(page.getByRole('region', { name: VIEW_TITLES[view] })).toBeVisible()
+  await expect(page.getByRole('region', { name: VIEW_TITLES[view], exact: true })).toBeVisible()
   await settle(page)
 }
 

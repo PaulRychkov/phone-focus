@@ -9,6 +9,7 @@ class FocusApp : Application() {
         SamplerService.configure(this)
         logCrashes()
         Exits.note(this)
+        SelfStart.noteStart(this)
         Lifecycle.keepRunning(this)
     }
 

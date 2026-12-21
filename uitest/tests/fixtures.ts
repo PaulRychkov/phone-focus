@@ -60,7 +60,7 @@ export const healthyChecks = (): CheckFixture[] => [
     'autostart',
     'Автозапуск',
     'unknown',
-    'Android не сообщает это состояние — проверь вручную; на OnePlus настройка иногда сбрасывается сама',
+    'не проверен: Android не сообщает эту настройку. Включи «Автозапуск» и нажми «Проверить» — Focus закроется и должен сам запуститься через полминуты',
     'Открыть',
     true,
   ),
@@ -68,7 +68,7 @@ export const healthyChecks = (): CheckFixture[] => [
     'night',
     'Ночная оптимизация батареи',
     'unknown',
-    'OnePlus ночью сам закрывает фоновые приложения: Настройки → Батарея → Дополнительно → выключи «Оптимизация в режиме сна»',
+    'не проверена: Android не сообщает эту настройку, Focus проверит её сам этой ночью',
     'Открыть',
     true,
   ),
@@ -303,8 +303,21 @@ export function longApplicationNames(): Scenario {
   }
 }
 
+export function autostartOff(): Scenario {
+  return {
+    ...healthy(),
+    checks: withChecks({
+      autostart: {
+        state: 'missing',
+        detail: 'не работает: 15.12 11:06 телефон остановил Focus и не давал ему запуститься, пока его не открыли. Включи «Автозапуск» и нажми «Проверить»',
+      },
+    }),
+  }
+}
+
 export const scenarios = {
   healthy,
+  autostartOff,
   missingPermissions,
   manyProblems,
   deliveryError,

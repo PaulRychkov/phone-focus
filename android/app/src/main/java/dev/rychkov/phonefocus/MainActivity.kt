@@ -168,9 +168,12 @@ class MainActivity : Activity() {
         runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
-    private fun openFirst(intents: List<Intent>) {
+    private fun openFirst(intents: List<Intent>, id: String = "") {
         for (intent in intents) {
-            if (runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) return
+            if (runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess) {
+                runCatching { SettingsPages.noteOpened(this, id, intent) }
+                return
+            }
         }
     }
 
@@ -292,15 +295,18 @@ class MainActivity : Activity() {
                         prefs().edit().putBoolean(ASKED_NOTIFICATIONS, true).apply()
                         requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
                     } else {
-                        openFirst(Checks.intents(this@MainActivity, id))
+                        openFirst(Checks.intents(this@MainActivity, id), id)
                     }
                 }
-                else -> runOnUiThread { openFirst(Checks.intents(this@MainActivity, id)) }
+                else -> runOnUiThread { openFirst(Checks.intents(this@MainActivity, id), id) }
             }
         }
 
         @JavascriptInterface
         fun sampleNow() = SamplerService.cycleAsync(applicationContext, "manual")
+
+        @JavascriptInterface
+        fun testAutostart() = runOnUiThread { SelfStart.run(this@MainActivity) }
 
         @JavascriptInterface
         fun save(url: String, token: String, chat: String) {

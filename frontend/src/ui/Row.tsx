@@ -2,6 +2,7 @@ import type { HTMLAttributes, ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'
 
 interface RowProps extends Omit<HTMLAttributes<HTMLElement>, 'title'> {
+  'data-testid'?: string
   title: ReactNode
   eyebrow?: ReactNode
   secondary?: ReactNode
@@ -31,8 +32,11 @@ export function Row({
   divider = true,
   clamp = false,
   onClick,
+  'data-testid': testId,
   ...rest
 }: RowProps) {
+  const own = below ? { 'data-testid': testId } : {}
+  const frameOwn = below ? {} : { 'data-testid': testId }
   const inset = leading ? 'after:ml-[44px]' : ''
   const line = divider ? `after:mx-2 after:block after:h-px after:bg-hairline last:after:hidden ${inset}` : ''
   const size = dense ? 'min-h-12' : 'min-h-14'
@@ -53,13 +57,13 @@ export function Row({
   )
   const frame = `flex w-full items-center gap-3 rounded-control px-2 text-left ${size} ${press}`
   return (
-    <div role="listitem" className={`mx-2 ${line}`}>
+    <div role="listitem" className={`mx-2 ${line}`} {...own}>
       {onClick ? (
-        <button type="button" onClick={onClick} className={frame} {...rest}>
+        <button type="button" onClick={onClick} className={frame} {...frameOwn} {...rest}>
           {body}
         </button>
       ) : (
-        <div className={frame} {...rest}>
+        <div className={frame} {...frameOwn} {...rest}>
           {body}
         </div>
       )}

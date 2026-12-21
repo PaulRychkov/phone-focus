@@ -49,6 +49,7 @@ export async function installBridge(page: Page, scenario: Scenario): Promise<voi
         note('openCheck', id)
         if (id === 'server') endCycle()
       },
+      testAutostart: () => note('testAutostart'),
       sampleNow: () => {
         note('sampleNow')
         endCycle()
