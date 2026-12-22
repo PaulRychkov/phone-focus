@@ -1,16 +1,14 @@
-import { Power } from 'lucide-react'
+import { Power, ShieldCheck } from 'lucide-react'
 import { bridge, type CollectOption } from '../bridge'
 import { formatDate } from '../format'
 import type { FocusData } from '../hooks/useFocusData'
-import type { TurnOffStep } from '../hooks/useNavigation'
-import { Button, Notice, Row, Section, SwitchTrack } from '../ui'
+import type { PageId, TurnOffStep } from '../hooks/useNavigation'
+import { Button, Notice, Row, Section, StateIcon, SwitchTrack } from '../ui'
 
-const BATTERY_STEPS = [
-  'Разрешить автозапуск приложения.',
-  'Батарея: «Не оптимизировать», отключить глубокую оптимизацию и оптимизацию в режиме сна.',
-  'Закрепить приложение в списке недавних.',
-  'На OnePlus настройка батареи иногда возвращается сама, поэтому её стоит проверять в разделе «Разрешения».',
-  'Не нажимать «Остановить» в сведениях о приложении: после этого Android не будит его до ручного запуска.',
+const TIPS = [
+  'Закрепите Focus в списке недавних: долгое нажатие на карточку, «Закрепить».',
+  'Не нажимайте «Остановить» в сведениях о приложении: после этого Android не будит Focus до ручного запуска.',
+  'Настройки ColorOS иногда сбрасываются сами, поэтому раз в несколько дней заглядывайте в «Разрешения».',
 ]
 
 const cursorText = (ms: number) => (ms ? `Последнее событие: ${formatDate(ms)}.` : 'Лента ещё не отправлялась.')
@@ -18,10 +16,11 @@ const cursorText = (ms: number) => (ms ? `Последнее событие: ${f
 interface AppSettingsProps {
   data: FocusData
   refresh: () => void
+  open: (page: PageId) => void
   askTurnOff: (step: TurnOffStep) => void
 }
 
-export function AppSettings({ data, refresh, askTurnOff }: AppSettingsProps) {
+export function AppSettings({ data, refresh, open, askTurnOff }: AppSettingsProps) {
   const { status } = data
   const collect = (name: CollectOption, value: boolean) => {
     bridge.setOption(name, value)
@@ -41,11 +40,12 @@ export function AppSettings({ data, refresh, askTurnOff }: AppSettingsProps) {
   return (
     <>
       <Section title="Состояние">
-        <Row title="Версия" value={status.version ?? '—'} />
         <Row
-          title="Сбор"
-          secondary={status.on ? 'Идёт всегда. Если закрыть приложение, он не останавливается.' : 'Выключен'}
+          leading={<StateIcon tone={status.on ? 'ok' : 'bad'} />}
+          title={status.on ? 'Сбор идёт всегда' : 'Сбор выключен'}
+          secondary={status.on ? 'Закрытие окна и смахивание его не останавливают.' : 'Откройте Focus заново, чтобы включить сбор.'}
         />
+        <Row title="Версия" value={status.version ?? '—'} />
       </Section>
 
       <Section title="Что собирать">
@@ -53,7 +53,7 @@ export function AppSettings({ data, refresh, askTurnOff }: AppSettingsProps) {
           'events',
           'Все события телефона',
           status.collectEvents,
-          `Каждое открытие приложения, экран и разблокировки с точным временем. При первом запуске догружаются 7 дней. ${cursorText(status.eventsCursor)}`,
+          `Открытия приложений, экран и разблокировки с точным временем. ${cursorText(status.eventsCursor)}`,
         )}
         {toggle(
           'media',
@@ -63,6 +63,7 @@ export function AppSettings({ data, refresh, askTurnOff }: AppSettingsProps) {
         )}
         {status.collectMedia && !status.notificationAccess && (
           <Notice
+            inCard
             action={
               <Button variant="text" size="sm" onClick={bridge.openAppDetails}>
                 Открыть
@@ -77,27 +78,32 @@ export function AppSettings({ data, refresh, askTurnOff }: AppSettingsProps) {
           'health',
           'Сон, тренировки и показатели тела',
           status.collectHealth,
-          'Из Health Connect, куда их пишет Mi Fitness: сон с фазами и тренировки за 7 дней, вес, рост, жир и другие показатели с датой и временем. Шаги и пульс читаются только для проверки, что браслет пишет в Health Connect.',
+          'Из Health Connect, куда их пишет Mi Fitness: сон с фазами, тренировки за 7 дней, вес, рост, жир и другое.',
         )}
         {status.collectHealth && (
-          <Notice>
+          <Notice inCard>
             В Mi Fitness: «Профиль», «Сторонние данные», Health Connect, «Подключить» и разрешить запись сна, тренировок,
             веса и роста.
           </Notice>
         )}
       </Section>
 
-      <Section title="Чтобы система не выгружала сбор">
-        <ol className="flex flex-col gap-2 px-4 pb-2 pt-1 text-secondary">
-          {BATTERY_STEPS.map((step, index) => (
-            <li key={step} className="flex gap-3">
-              <span className="w-4 shrink-0 text-muted">{index + 1}.</span>
-              <span className="min-w-0 break-words">{step}</span>
-            </li>
-          ))}
-        </ol>
+      <Section title="Если сбор останавливается">
+        <Row
+          leading={<ShieldCheck aria-hidden className="h-6 w-6 shrink-0 text-accent" />}
+          title="Разрешения и работа в фоне"
+          secondary="Автозапуск, ночная оптимизация, доступы"
+          chevron
+          onClick={() => open('permissions')}
+          data-testid="open-permissions-from-app"
+        />
         <Row title="Настройки батареи" chevron onClick={bridge.openBattery} data-testid="open-battery" />
         <Row title="Сведения о приложении" chevron onClick={bridge.openAppDetails} data-testid="open-details" />
+        <ul className="flex flex-col gap-2 border-t border-hairline px-4 py-3 text-secondary text-muted">
+          {TIPS.map((tip) => (
+            <li key={tip}>{tip}</li>
+          ))}
+        </ul>
       </Section>
 
       <Section title="Выключение">

@@ -1,41 +1,33 @@
 import { useState } from 'react'
-import { Check as CheckMark, CircleAlert, CircleHelp } from 'lucide-react'
 import { bridge, type Check } from '../bridge'
-import { actionLabel, checkKind, explanation, permissionsSummary, statusWord, type CheckKind } from '../derive'
+import { fixFor, isOpen, openChecks } from '../assess'
+import { checkGroup, checkKind, checkTone, explanation, groupCount, leadSentence, statusWord, type CheckGroup } from '../derive'
+import { countOf } from '../format'
 import type { FocusData } from '../hooks/useFocusData'
 import type { PageId } from '../hooks/useNavigation'
-import { Button, Dialog, Empty, Row, Section } from '../ui'
+import { Button, Card, Empty, Row, Section, StateIcon } from '../ui'
+import { AutostartDialog } from './AutostartDialog'
 
 const SETTLE_MS = 1500
 
-const SECTIONS: Array<{ kind: CheckKind; title: string; note?: string }> = [
-  { kind: 'permission', title: 'Разрешения Android' },
+const INDENT = 'pl-[52px] pr-4'
+
+const SECTIONS: Array<{ group: CheckGroup; title: string; note?: string; counted: boolean }> = [
   {
-    kind: 'phone',
-    title: 'Настройки OnePlus',
-    note: 'Android не показывает приложениям эти настройки, поэтому Focus проверяет их сам: автозапуск — по кнопке «Проверить», ночную оптимизацию — по тому, шёл ли сбор ночью.',
+    group: 'background',
+    title: 'Работа в фоне',
+    note: 'Android не показывает приложениям, включены ли автозапуск и ночная оптимизация, поэтому Focus проверяет их сам.',
+    counted: true,
   },
-  { kind: 'data', title: 'Сбор и передача' },
+  { group: 'access', title: 'Доступ к данным', counted: true },
+  { group: 'running', title: 'Что идёт сейчас', counted: false },
 ]
 
-const PHONE_STEPS: Record<string, string> = {
-  autostart: 'Где включить: «Автозапуск» откроет список приложений — включи в нём Focus. «Фоновая активность» откроет батарею Focus — включи «Разрешить фоновую активность». Потом вернись и нажми «Проверить».',
-  night: 'Где выключить: «Открыть настройки» откроет настройки батареи → «Дополнительные настройки» → выключи «Оптимизация в режиме сна».',
-}
-
-const rank = (check: Check) => (check.state === 'ok' ? 2 : check.state === 'unknown' ? 1 : 0)
-
-function Status({ check }: { check: Check }) {
-  const ok = check.state === 'ok'
-  const unknown = check.state === 'unknown'
-  const Icon = ok ? CheckMark : unknown ? CircleHelp : CircleAlert
-  const tone = ok ? 'text-success' : unknown ? 'text-muted' : 'text-danger'
-  return (
-    <span data-testid={`status-${check.id}`} className={`inline-flex shrink-0 items-center gap-1 text-secondary font-medium ${tone}`}>
-      <Icon aria-hidden className="h-5 w-5" />
-      {statusWord(check)}
-    </span>
-  )
+const orderInGroup = (checks: Check[], group: CheckGroup): Check[] => {
+  const members = checks.filter((check) => checkGroup(check) === group)
+  const quiet = members.filter((check) => !isOpen(check))
+  const phoneFirst = [...quiet.filter((check) => checkKind(check) === 'phone'), ...quiet.filter((check) => checkKind(check) !== 'phone')]
+  return [...openChecks(members), ...phoneFirst]
 }
 
 interface PermissionsProps {
@@ -47,116 +39,152 @@ interface PermissionsProps {
 export function Permissions({ data, open, refresh }: PermissionsProps) {
   const { checks, delivery } = data
   const [testing, setTesting] = useState(false)
-  const act = (check: Check, id = check.id) => {
-    if (id === 'server') return open('delivery')
-    bridge.openCheck(id)
+  if (checks.length === 0) return <Empty title="Проверка доступна только на телефоне" />
+
+  const problems = openChecks(checks)
+  const primaryId = problems[0]?.id
+  const act = (check: Check) => {
+    const fix = fixFor(check, delivery)
+    if (fix.page) return open(fix.page)
+    bridge.openCheck(fix.bridgeId ?? check.id)
     window.setTimeout(refresh, SETTLE_MS)
   }
-  const actions = (check: Check) => {
-    const kind = checkKind(check)
-    const buttons = []
-    if (kind === 'phone' && check.id === 'autostart') {
-      buttons.push(
-        <Button key="open" size="sm" onClick={() => act(check)}>
-          Автозапуск
-        </Button>,
-        <Button key="background" size="sm" onClick={() => act(check, 'background')}>
-          Фоновая активность
-        </Button>,
-        <Button key="test" size="sm" variant="filled" onClick={() => setTesting(true)} data-testid="autostart-test">
-          Проверить
-        </Button>,
-      )
-    } else if (kind === 'phone') {
-      buttons.push(
-        <Button key="open" size="sm" onClick={() => act(check)}>
-          Открыть настройки
-        </Button>,
-      )
-    } else if (check.state !== 'ok') {
-      buttons.push(
-        <Button key="fix" size="sm" onClick={() => act(check)}>
-          {actionLabel(check)}
-        </Button>,
-      )
-    }
-    const steps = PHONE_STEPS[check.id]
-    if (buttons.length === 0 && !steps) return undefined
+
+  const word = (check: Check) => statusWord(check)
+
+  const steps = (check: Check) => {
+    const list = fixFor(check, delivery).steps
+    if (list.length === 0) return null
     return (
-      <div className="px-2 pb-3">
-        {steps && (
-          <p data-testid={`steps-${check.id}`} className="pb-2 text-secondary">
-            {steps}
-          </p>
-        )}
-        {buttons.length > 0 && <div className="flex flex-wrap gap-2">{buttons}</div>}
-      </div>
+      <ol data-testid={`steps-${check.id}`} className={`flex flex-col gap-1 pb-3 text-secondary ${INDENT}`}>
+        {list.map((step, index) => (
+          <li key={step} className="flex gap-2">
+            <span className="w-4 shrink-0 text-muted">{index + 1}.</span>
+            <span className="min-w-0 break-words">{step}</span>
+          </li>
+        ))}
+      </ol>
     )
   }
-  const row = (check: Check) => {
-    const kind = checkKind(check)
-    const explained = kind !== 'permission' || check.state !== 'ok'
+
+  const buttons = (check: Check) => {
+    const fix = fixFor(check, delivery)
+    const main = (
+      <Button key="main" size="sm" variant={check.id === primaryId ? 'filled' : 'tonal'} onClick={() => act(check)}>
+        {fix.action}
+      </Button>
+    )
+    if (check.id === 'autostart') {
+      return [
+        main,
+        <Button key="test" size="sm" onClick={() => setTesting(true)} data-testid="autostart-test">
+          Проверить автозапуск
+        </Button>,
+      ]
+    }
+    return [main]
+  }
+
+  const row = (check: Check, showDetail: boolean) => {
+    const ok = check.state === 'ok'
+    const phone = checkKind(check) === 'phone'
+    const leading = <StateIcon tone={checkTone(check)} />
+    if (ok && !phone) {
+      return (
+        <Row
+          key={check.id}
+          data-testid={`check-${check.id}`}
+          dense
+          leading={leading}
+          title={check.title}
+          secondary={showDetail ? explanation(check, delivery) : undefined}
+          trailing={
+            <span data-testid={`status-${check.id}`} className="shrink-0 text-secondary text-muted">
+              {word(check)}
+            </span>
+          }
+        />
+      )
+    }
+    const below = (
+      <>
+        {!ok && steps(check)}
+        <div className={`flex flex-wrap gap-2 pb-3 ${INDENT}`}>
+          {ok ? (
+            check.id === 'autostart' && (
+              <Button size="sm" onClick={() => setTesting(true)} data-testid="autostart-test">
+                Проверить снова
+              </Button>
+            )
+          ) : (
+            buttons(check)
+          )}
+        </div>
+      </>
+    )
     return (
       <Row
         key={check.id}
         data-testid={`check-${check.id}`}
+        leading={leading}
         title={check.title}
-        dense={!explained}
-        secondary={explained ? explanation(check, delivery) : undefined}
-        trailing={kind === 'data' ? undefined : <Status check={check} />}
-        below={actions(check)}
+        secondary={
+          <>
+            <span data-testid={`status-${check.id}`} className="block font-medium text-ink">
+              {word(check)}
+            </span>
+            {(!phone || check.state !== 'unknown') && <span className="block">{phone ? leadSentence(check) : explanation(check, delivery)}</span>}
+          </>
+        }
+        below={ok && check.id !== 'autostart' ? undefined : below}
       />
     )
   }
-  if (checks.length === 0) {
-    return <Empty title="Проверка доступна только на телефоне" />
-  }
-  const summary = permissionsSummary(checks)
-  const troubled = checks.some((check) => checkKind(check) === 'permission' && check.state !== 'ok')
+
+  const groupStats = SECTIONS.filter((section) => section.counted)
+    .map((section) => {
+      const { done, total } = groupCount(checks, section.group)
+      return `${section.title}: ${done} из ${total}`
+    })
+    .join(' · ')
+
   return (
     <>
-      <p data-testid="permissions-summary" className={`px-4 pt-4 text-body ${troubled ? 'text-danger' : ''}`}>
-        {summary}
-      </p>
-      {SECTIONS.map(({ kind, title, note }) => {
-        const group = checks.filter((check) => checkKind(check) === kind).sort((a, b) => rank(a) - rank(b))
-        if (group.length === 0) return null
-        const granted = group.filter((check) => check.state === 'ok').length
+      <Card className="mt-4" data-testid="permissions-summary">
+        <div className="flex items-start gap-4 px-4 py-4">
+          <StateIcon tone={problems.length === 0 ? 'ok' : problems.some((check) => check.state === 'missing') ? 'bad' : 'attention'} size="lg" />
+          <div className="min-w-0 flex-1">
+            <h2 className="break-words text-title" data-testid="permissions-verdict">
+              {problems.length === 0 ? 'Всё в порядке' : `Нужно исправить: ${countOf(problems.length, ['пункт', 'пункта', 'пунктов'])}`}
+            </h2>
+            <p className="mt-1 break-words text-secondary text-muted">{groupStats}</p>
+          </div>
+        </div>
+      </Card>
+
+      {SECTIONS.map(({ group, title, note, counted }) => {
+        const members = orderInGroup(checks, group)
+        if (members.length === 0) return null
+        const { done, total } = groupCount(checks, group)
         return (
           <Section
-            key={kind}
+            key={group}
             title={title}
-            action={kind === 'permission' ? <span className="text-secondary text-muted">выдано {granted} из {group.length}</span> : undefined}
             note={note}
+            action={counted ? <span className="shrink-0 text-secondary text-muted">{done} из {total}</span> : undefined}
           >
-            {group.map(row)}
+            {members.map((check) => row(check, group === 'running' || checkKind(check) !== 'permission'))}
           </Section>
         )
       })}
-      {testing && (
-        <Dialog title="Проверить автозапуск?" onClose={() => setTesting(false)} testId="autostart-dialog">
-          <p className="mt-2 text-secondary text-muted">
-            Focus закроется. Если автозапуск включён, через полминуты он сам запустится и пришлёт уведомление «Автозапуск
-            работает». Если уведомления нет через минуту, автозапуск выключен: открой Focus, здесь будет «Не работает».
-          </p>
-          <div className="mt-6 flex flex-col gap-2">
-            <Button
-              variant="filled"
-              full
-              data-testid="autostart-confirm"
-              onClick={() => {
-                setTesting(false)
-                bridge.testAutostart()
-              }}
-            >
-              Проверить
-            </Button>
-            <Button variant="text" full onClick={() => setTesting(false)} data-testid="autostart-cancel">
-              Отмена
-            </Button>
-          </div>
-        </Dialog>
-      )}
+      <Section
+        title="Если страница не открылась"
+        note="Откройте вручную: Настройки → Приложения → Focus → Использование батареи. Там включаются «Автозапуск» и «Разрешить фоновую активность»."
+      >
+        <Row title="Сведения о приложении" chevron onClick={bridge.openAppDetails} data-testid="open-app-details" />
+        <Row title="Список автозапуска" chevron onClick={() => bridge.openCheck('autostart')} data-testid="open-autostart-list" />
+      </Section>
+      {testing && <AutostartDialog onClose={() => setTesting(false)} />}
     </>
   )
 }

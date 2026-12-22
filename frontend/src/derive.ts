@@ -1,33 +1,20 @@
 import type { AppUsage, Check, Delivery } from './bridge'
-import { countOf, formatAgo, formatDuration, formatMoment, MONTHS, sentence } from './format'
+import { countOf, formatDuration, formatMoment, MONTHS, sentence } from './format'
 import { humanizeError } from './humanize'
 import { categoryName, DISTRACTING_CATEGORIES } from './labels'
-
-export const RUNTIME_CHECKS = new Set(['service', 'server'])
-
-const QUIET_WHEN_OK = new Set(['service', 'server', 'health_sleep_data', 'health_workout_data', 'health_body_data', 'band_sync'])
-
-const OPENS_APP = new Set(['health_data', 'health_sleep_data', 'health_workout_data', 'health_body_data', 'band_sync'])
-
-export const isProblem = (check: Check) => check.state === 'missing' || check.state === 'warn'
-
-const SHOWN_WITH_THE_DAY = new Set(['band_sync'])
-
-export function findProblems(checks: Check[]): Check[] {
-  const rank = (check: Check) => (check.state === 'missing' ? 0 : 1)
-  return checks.filter((check) => isProblem(check) && !SHOWN_WITH_THE_DAY.has(check.id)).sort((a, b) => rank(a) - rank(b))
-}
-
-export function actionLabel(check: Check): string {
-  if (check.state === 'unknown' || OPENS_APP.has(check.id)) return 'Открыть'
-  return RUNTIME_CHECKS.has(check.id) ? 'Исправить' : 'Разрешить'
-}
-
-export const showsDetailWhenOk = (check: Check) => QUIET_WHEN_OK.has(check.id)
+import type { Tone } from './ui'
 
 export type CheckKind = 'permission' | 'phone' | 'data'
 
+export type CheckGroup = 'background' | 'access' | 'running'
+
+const QUIET_WHEN_OK = new Set(['service', 'server', 'health_sleep_data', 'health_workout_data', 'health_body_data', 'health_data', 'band_sync'])
+
 const PHONE_SETTINGS = new Set(['autostart', 'night'])
+
+const BACKGROUND_CHECKS = new Set(['autostart', 'night', 'battery', 'background', 'data', 'alarms', 'unused'])
+
+const FEMININE = new Set(['night'])
 
 export function checkKind(check: Check): CheckKind {
   if (PHONE_SETTINGS.has(check.id)) return 'phone'
@@ -35,39 +22,59 @@ export function checkKind(check: Check): CheckKind {
   return 'permission'
 }
 
-const FEMININE = new Set(['night'])
+export function checkGroup(check: Check): CheckGroup {
+  if (BACKGROUND_CHECKS.has(check.id)) return 'background'
+  if (QUIET_WHEN_OK.has(check.id)) return 'running'
+  return 'access'
+}
+
+export function checkTone(check: Check): Tone {
+  if (check.state === 'ok') return 'ok'
+  if (check.state === 'unknown') return 'unknown'
+  return check.state === 'warn' ? 'attention' : 'bad'
+}
+
+const RUNNING_WORDS: Record<string, [string, string, string]> = {
+  service: ['Идёт', 'Остановлен', 'Остановлен'],
+  server: ['На связи', 'Нет связи', 'Нет ответа'],
+}
 
 export function statusWord(check: Check): string {
-  if (checkKind(check) === 'phone') {
+  const kind = checkKind(check)
+  if (kind === 'phone') {
     if (check.state === 'ok') return 'Работает'
     if (check.state === 'unknown') return FEMININE.has(check.id) ? 'Не проверена' : 'Не проверен'
     return 'Не работает'
   }
+  if (kind === 'data') {
+    const words = RUNNING_WORDS[check.id] ?? ['Есть данные', 'Нет данных', 'Нет данных']
+    return check.state === 'ok' ? words[0] : check.state === 'warn' ? words[2] : words[1]
+  }
+  if (checkGroup(check) === 'background') return check.state === 'ok' ? 'В порядке' : 'Нужно исправить'
   if (check.state === 'ok') return check.id === 'health' ? 'Установлен' : 'Выдано'
   if (check.state === 'unknown') return 'Не проверено'
   return check.id === 'health' ? 'Не установлен' : 'Не выдано'
 }
 
+function withoutStateWord(text: string): string {
+  const colon = text.indexOf(': ')
+  return colon > 0 && colon < 16 ? text.slice(colon + 2) : text
+}
+
 export function explanation(check: Check, delivery: Delivery | null): string {
   if (checkKind(check) !== 'phone') return checkDetail(check, delivery)
-  const text = localize(check.detail)
-  const colon = text.indexOf(': ')
-  return sentence(colon > 0 && colon < 16 ? text.slice(colon + 2) : text)
+  return sentence(withoutStateWord(localize(check.detail)))
 }
 
-export function permissionsSummary(checks: Check[]): string {
-  const permissions = checks.filter((check) => checkKind(check) === 'permission')
-  const missing = permissions.filter((check) => check.state !== 'ok')
-  const first = missing.length === 0
-    ? `Все разрешения Android выданы: ${permissions.length} из ${permissions.length}.`
-    : `Не выдано: ${missing.map((check) => quietTitle(check.title)).join(', ')}.`
-  const phone = checks
-    .filter((check) => checkKind(check) === 'phone')
-    .map((check) => `${quietTitle(check.title)} — ${lowerFirst(statusWord(check))}`)
-  return phone.length === 0 ? first : `${first} ${sentence(phone.join(', '))}`
+export interface GroupCount {
+  done: number
+  total: number
 }
 
-const quietTitle = (title: string) => (/^[A-Z]/.test(title) ? title : lowerFirst(title))
+export function groupCount(checks: Check[], group: CheckGroup): GroupCount {
+  const members = checks.filter((check) => checkGroup(check) === group)
+  return { done: members.filter((check) => check.state === 'ok').length, total: members.length }
+}
 
 export function queueText(pending: number): string {
   return pending === 0 ? 'Очередь пуста' : `В очереди: ${countOf(pending, ['пакет', 'пакета', 'пакетов'])}`
@@ -111,30 +118,13 @@ export function checkDetail(check: Check, delivery: Delivery | null): string {
 }
 
 export function leadSentence(check: Check): string {
-  const text = localize(check.detail)
+  const text = withoutStateWord(localize(check.detail))
   const end = text.indexOf('. ')
   return sentence(end > 0 ? text.slice(0, end) : text)
 }
 
-export function statusSentence(problems: Check[]): string {
-  if (problems.length === 0) return 'Всё работает'
-  if (problems.every((check) => !RUNTIME_CHECKS.has(check.id))) {
-    return `Нужно внимание: ${countOf(problems.length, ['разрешение', 'разрешения', 'разрешений'])}`
-  }
-  if (problems.length === 1) return `Нужно внимание: ${lowerFirst(problems[0].title)}`
-  return `Нужно внимание: ${countOf(problems.length, ['пункт', 'пункта', 'пунктов'])}`
-}
-
 export function lastDeliveredAt(delivery: Delivery | null): number {
   return delivery ? Math.max(0, ...Object.values(delivery.delivered)) : 0
-}
-
-export function deliveryLine(delivery: Delivery | null): string {
-  if (!delivery) return 'Связь с ботом не проверялась'
-  if (!delivery.configured) return 'Адрес бота не задан'
-  const at = lastDeliveredAt(delivery)
-  if (!at) return 'Ничего ещё не доставлено'
-  return `Последняя доставка: ${formatMoment(at)}, ${formatAgo(at)}`
 }
 
 export interface CategoryRow {

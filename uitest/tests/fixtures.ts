@@ -38,7 +38,7 @@ const check = (
   required: boolean,
 ): CheckFixture => ({ id, title, state, detail, action, required })
 
-export const healthyChecks = (): CheckFixture[] => [
+const baseChecks = (): CheckFixture[] => [
   check('usage', 'Доступ к истории использования', 'ok', 'выдан', 'Выдать', true),
   check('notifications', 'Показ уведомлений', 'ok', 'включён', 'Включить', false),
   check('listener', 'Доступ к уведомлениям', 'ok', 'выдан: видно, что играет, и сбор просыпается от уведомлений', 'Выдать', true),
@@ -76,8 +76,43 @@ export const healthyChecks = (): CheckFixture[] => [
   check('server', 'Связь с ботом', 'ok', 'бот на связи, последний сигнал 15.12 14:02; в очереди 0', 'Проверить', true),
 ]
 
-export function withChecks(changes: Record<string, Partial<CheckFixture>>): CheckFixture[] {
-  return healthyChecks().map((item) => ({ ...item, ...(changes[item.id] ?? {}) }))
+const AUTOSTART_UNKNOWN = {
+  state: 'unknown' as const,
+  detail:
+    'не проверен: Android не сообщает эту настройку. Включи «Автозапуск» и нажми «Проверить» — Focus закроется и должен сам запуститься через полминуты',
+}
+
+const NIGHT_UNKNOWN = {
+  state: 'unknown' as const,
+  detail: 'не проверена: Android не сообщает эту настройку, Focus проверит её сам этой ночью',
+}
+
+const AUTOSTART_PASSED = {
+  state: 'ok' as const,
+  detail: 'работает: проверено 14.12 22:10 — Focus закрылся и сам запустился снова',
+}
+
+const NIGHT_PASSED = {
+  state: 'ok' as const,
+  detail: 'работает: ночь до 15.12 06:00 прошла без остановок сбора',
+}
+
+export const healthyChecks = (): CheckFixture[] =>
+  baseChecks().map((item) => ({
+    ...item,
+    ...(item.id === 'autostart' ? AUTOSTART_PASSED : {}),
+    ...(item.id === 'night' ? NIGHT_PASSED : {}),
+  }))
+
+export const unverifiedChecks = (): CheckFixture[] =>
+  healthyChecks().map((item) => ({
+    ...item,
+    ...(item.id === 'autostart' ? AUTOSTART_UNKNOWN : {}),
+    ...(item.id === 'night' ? NIGHT_UNKNOWN : {}),
+  }))
+
+export function withChecks(changes: Record<string, Partial<CheckFixture>>, base: CheckFixture[] = healthyChecks()): CheckFixture[] {
+  return base.map((item) => ({ ...item, ...(changes[item.id] ?? {}) }))
 }
 
 const APPS = [
@@ -229,7 +264,7 @@ export function missingPermissions(): Scenario {
     checks: withChecks({
       usage: { state: 'missing', detail: 'без него нет экрана, разблокировок и приложений' },
       battery: { state: 'missing', detail: 'система будет усыплять и выгружать сбор' },
-    }),
+    }, unverifiedChecks()),
   }
 }
 
@@ -248,7 +283,7 @@ export function manyProblems(): Scenario {
       health_sleep: { state: 'missing', detail: 'нет разрешения: сна в отчёте не будет' },
       data: { state: 'missing', detail: 'включена экономия трафика: в фоне ничего не уходит в бот' },
       alarms: { state: 'warn', detail: 'замеры будут сдвигаться, ночью — реже' },
-    }),
+    }, unverifiedChecks()),
   }
 }
 
@@ -259,7 +294,7 @@ export function deliveryError(): Scenario {
     status: { ...baseStatus, pending: 14 },
     checks: withChecks({
       server: { state: 'missing', detail: `ошибка отправки: ${lastError}; в очереди 14` },
-    }),
+    }, unverifiedChecks()),
     delivery: {
       ...baseDelivery,
       delivered: { 'phone.usage.snapshot': ago(190), 'phone.activity.events': ago(190), 'phone.app.heartbeat': ago(190) },
@@ -299,25 +334,93 @@ export function longApplicationNames(): Scenario {
     checks: withChecks({
       health_body: { title: 'Health Connect: вес, рост, состав тела, показатели обмена веществ и пульс покоя' },
       usage: { state: 'missing', title: 'Доступ к истории использования приложений и разблокировок экрана телефона', detail: 'без него нет экрана' },
-    }),
+    }, unverifiedChecks()),
   }
 }
 
 export function autostartOff(): Scenario {
   return {
     ...healthy(),
+    checks: withChecks(
+      {
+        autostart: {
+          state: 'missing',
+          detail:
+            'не работает: 15.12 11:06 телефон остановил Focus и не давал ему запуститься, пока его не открыли. Включи «Автозапуск» и нажми «Проверить»',
+        },
+      },
+      unverifiedChecks(),
+    ),
+  }
+}
+
+export function unverified(): Scenario {
+  return { ...healthy(), checks: unverifiedChecks() }
+}
+
+export function nightOff(): Scenario {
+  return {
+    ...healthy(),
     checks: withChecks({
-      autostart: {
+      night: {
         state: 'missing',
-        detail: 'не работает: 15.12 11:06 телефон остановил Focus и не давал ему запуститься, пока его не открыли. Включи «Автозапуск» и нажми «Проверить»',
+        detail:
+          'не работает: ночью 15.12 03:10 телефон остановил сбор. Выключи «Оптимизация в режиме сна» в дополнительных настройках батареи',
       },
     }),
   }
 }
 
+export function collectionStopped(): Scenario {
+  const stoppedAgo = 220
+  return {
+    ...healthy(),
+    snapshot: {
+      ...snapshotOf(dayApps),
+      window_start: new Date(ago(stoppedAgo + 10)).toISOString(),
+      window_end: new Date(ago(stoppedAgo)).toISOString(),
+    },
+    delivery: {
+      ...baseDelivery,
+      delivered: {
+        'phone.usage.snapshot': ago(stoppedAgo),
+        'phone.activity.events': ago(stoppedAgo),
+        'phone.app.heartbeat': ago(stoppedAgo),
+      },
+      last_heartbeat_at: ago(stoppedAgo),
+    },
+    checks: withChecks(
+      {
+        service: { state: 'missing', detail: 'последний замер 15.12 10:25 — фоновый сбор остановлен системой' },
+        autostart: {
+          state: 'missing',
+          detail:
+            'не работает: 15.12 10:30 телефон остановил Focus и не давал ему запуститься, пока его не открыли. Включи «Автозапуск» и нажми «Проверить»',
+        },
+      },
+      unverifiedChecks(),
+    ),
+  }
+}
+
+export function noAddress(): Scenario {
+  return {
+    ...healthy(),
+    status: { ...baseStatus, url: '', token: '', chat: '', pending: 6 },
+    checks: withChecks({
+      server: { state: 'missing', detail: 'не заданы адрес бота или chat_id — данные копятся на телефоне' },
+    }),
+    delivery: { ...baseDelivery, configured: false, delivered: {}, pending: 6, last_heartbeat_at: 0 },
+  }
+}
+
 export const scenarios = {
   healthy,
+  unverified,
   autostartOff,
+  nightOff,
+  collectionStopped,
+  noAddress,
   missingPermissions,
   manyProblems,
   deliveryError,

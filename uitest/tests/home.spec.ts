@@ -3,11 +3,16 @@ import { calls, slowBridge } from './fakeBridge'
 import { healthy } from './fixtures'
 import { launch, shot, VIEW_TITLES } from './helpers'
 
-test('everything works: one sentence, last delivery, summary and one action', async ({ page }) => {
+test('everything works: one sentence, three facts with times, nothing to fix', async ({ page }) => {
   await launch(page, 'healthy')
   await expect(page.getByTestId('status')).toHaveText('Всё работает')
-  await expect(page.getByTestId('delivery-line')).toHaveText('Последняя доставка: 14:02, 3 мин назад')
-  await expect(page.getByTestId('problems')).toHaveCount(0)
+  await expect(page.getByTestId('fix')).toHaveCount(0)
+  await expect(page.getByTestId('fact-collect')).toContainText('Сбор на телефоне')
+  await expect(page.getByTestId('fact-collect-word')).toHaveText('Идёт')
+  await expect(page.getByTestId('fact-collect')).toContainText('Последний замер 5 мин назад')
+  await expect(page.getByTestId('fact-bot-word')).toHaveText('Получает')
+  await expect(page.getByTestId('fact-bot')).toContainText('Последние данные: 14:02, 3 мин назад')
+  await expect(page.getByTestId('fact-background-word')).toHaveText('Работает')
   await expect(page.getByTestId('screen-time')).toHaveText('5 ч 12 мин')
   await expect(page.getByText('на экране · 47 разблокировок')).toBeVisible()
   await expect(page.getByRole('listitem').filter({ hasText: 'YouTube' }).first()).toContainText('1 ч 12 мин')
@@ -17,6 +22,16 @@ test('everything works: one sentence, last delivery, summary and one action', as
   for (const row of ['open-permissions', 'open-delivery', 'open-stats', 'open-log', 'open-app']) await expect(page.getByTestId(row)).toBeVisible()
   await shot(page, 'home-healthy')
   await shot(page, 'home-healthy', true)
+})
+
+test('the first screen shows the status, the three facts and the measure button without scrolling', async ({ page }) => {
+  await launch(page, 'healthy')
+  const height = page.viewportSize()?.height ?? 0
+  for (const id of ['status', 'fact-collect', 'fact-bot', 'fact-background', 'measure-now']) {
+    const box = await page.getByTestId(id).boundingBox()
+    expect(box, id).not.toBeNull()
+    expect((box?.y ?? 0) + (box?.height ?? 0), id).toBeLessThan(height)
+  }
 })
 
 test('measuring now asks the bridge once and shows progress until the cycle really ends', async ({ page }) => {
@@ -44,46 +59,110 @@ test('while a measurement runs the rest of the app keeps answering taps', async 
   await expect(page.getByTestId('log-entry').first()).toBeVisible()
 })
 
-test('missing permissions: the sentence counts them and every row has its action', async ({ page }) => {
+test('autostart and night not checked yet: the screen does not say everything works and leads to the phone page of Focus', async ({ page }) => {
+  await launch(page, 'unverified')
+  await expect(page.getByTestId('status')).toHaveText('Автозапуск не проверен')
+  await expect(page.getByTestId('status')).not.toHaveText('Всё работает')
+  await expect(page.getByTestId('fact-collect-word')).toHaveText('Идёт')
+  await expect(page.getByTestId('fact-background-word')).toHaveText('Не проверена')
+  await expect(page.getByTestId('fact-background')).toContainText('Не проверено: автозапуск, ночная оптимизация')
+  await expect(page.getByTestId('fix-steps')).toContainText('Приложения → Focus → Использование батареи')
+  await expect(page.getByTestId('fix-steps')).toContainText('Включите «Автозапуск» и «Разрешить фоновую активность»')
+  await expect(page.getByTestId('more-fixes')).toContainText('Ещё 1 пункт')
+  await shot(page, 'home-unverified')
+  await page.getByTestId('fix-action').click()
+  expect(await calls(page)).toContainEqual(['openCheck', 'background'])
+  await page.getByTestId('fix-verify').click()
+  await expect(page.getByTestId('autostart-dialog')).toBeVisible()
+  await page.getByTestId('autostart-confirm').click()
+  expect(await calls(page)).toContainEqual(['testAutostart'])
+})
+
+test('autostart that the phone stopped: one sentence about what happened, one button to the page where it is switched on', async ({ page }) => {
+  await launch(page, 'autostartOff')
+  await expect(page.getByTestId('status')).toHaveText('Автозапуск не работает')
+  await expect(page.getByTestId('summary')).toContainText('15 декабря, 11:06 телефон остановил Focus')
+  await expect(page.getByTestId('fact-background-word')).toHaveText('Не работает')
+  await expect(page.getByTestId('fix-action')).toHaveText('Открыть настройки Focus')
+  await shot(page, 'home-autostart-off')
+  await page.getByTestId('fix-action').click()
+  expect(await calls(page)).toContainEqual(['openCheck', 'background'])
+})
+
+test('night optimization that stopped collection: the button leads to the battery settings', async ({ page }) => {
+  await launch(page, 'nightOff')
+  await expect(page.getByTestId('status')).toHaveText('Ночью сбор останавливается')
+  await expect(page.getByTestId('summary')).toContainText('15 декабря, 03:10 телефон остановил сбор')
+  await expect(page.getByTestId('fix-steps')).toContainText('Оптимизация в режиме сна')
+  await expect(page.getByTestId('fix-action')).toHaveText('Открыть настройки батареи')
+  await shot(page, 'home-night-off')
+  await page.getByTestId('fix-action').click()
+  expect(await calls(page)).toContainEqual(['openCheck', 'night'])
+})
+
+test('collection stopped by the system: says so, when it last ran, that the bot is behind, and restarts it', async ({ page }) => {
+  await launch(page, 'collectionStopped')
+  await expect(page.getByTestId('status')).toHaveText('Сбор остановлен')
+  await expect(page.getByTestId('summary')).toContainText('Последний замер 15 декабря, 10:25')
+  await expect(page.getByTestId('fact-collect-word')).toHaveText('Остановлен')
+  await expect(page.getByTestId('fact-collect')).toContainText('Последний замер 10:25')
+  await expect(page.getByTestId('fact-bot-word')).toHaveText('Давно не было')
+  await expect(page.getByTestId('fact-bot')).toContainText('Последние данные: 10:25, 3 ч 40 мин назад')
+  await expect(page.getByTestId('more-fixes')).toContainText('Ещё 2 пункта')
+  await shot(page, 'home-collection-stopped')
+  await page.getByTestId('fix-action').click()
+  expect(await calls(page)).toContainEqual(['openCheck', 'service'])
+})
+
+test('missing permission: the sentence names it and the button leads to its system page', async ({ page }) => {
   await launch(page, 'missingPermissions')
-  await expect(page.getByTestId('status')).toHaveText('Нужно внимание: 2 разрешения')
-  const rows = page.getByTestId('problems').getByRole('listitem')
-  await expect(rows).toHaveCount(2)
-  await expect(rows.nth(0)).toContainText('Доступ к истории использования')
-  await expect(rows.nth(0).getByRole('button', { name: 'Разрешить' })).toBeVisible()
-  await expect(rows.nth(1)).toContainText('Без оптимизации батареи')
+  await expect(page.getByTestId('status')).toHaveText('Нет доступа к истории использования')
+  await expect(page.getByTestId('summary')).toContainText('Без него Focus не видит экран')
+  await expect(page.getByTestId('fix-action')).toHaveText('Выдать доступ')
+  await expect(page.getByTestId('more-fixes')).toContainText('Ещё 3 пункта')
   await shot(page, 'home-missing')
-  await rows.nth(0).getByRole('button', { name: 'Разрешить' }).click()
+  await page.getByTestId('fix-action').click()
   expect(await calls(page)).toContainEqual(['openCheck', 'usage'])
 })
 
-test('many problems: the list is capped and leads to the permissions page', async ({ page }) => {
+test('many problems: one at a time, the rest behind one row that leads to the permissions page', async ({ page }) => {
   await launch(page, 'manyProblems')
-  await expect(page.getByTestId('status')).toHaveText('Нужно внимание: 7 разрешений')
-  await expect(page.getByTestId('problems').getByRole('button', { name: 'Разрешить' })).toHaveCount(4)
+  await expect(page.getByTestId('status')).toHaveText('Нет доступа к истории использования')
+  await expect(page.getByTestId('fix-action')).toHaveCount(1)
+  await expect(page.getByTestId('more-fixes')).toContainText('Ещё 8 пунктов')
   await shot(page, 'home-many')
   await shot(page, 'home-many', true)
-  await page.getByTestId('problems').getByRole('button', { name: 'Ещё 3' }).click()
+  await page.getByTestId('more-fixes').click()
   await expect(page.getByRole('region', { name: 'Разрешения', exact: true })).toBeVisible()
 })
 
-test('delivery error: the problem row leads to the delivery page', async ({ page }) => {
+test('delivery error: the bot fact says data does not arrive, with the reason, and the button leads to the delivery page', async ({ page }) => {
   await launch(page, 'deliveryError')
-  await expect(page.getByTestId('status')).toHaveText('Нужно внимание: связь с ботом')
-  await expect(page.getByTestId('delivery-line')).toHaveText('Последняя доставка: 10:55, 3 ч 10 мин назад')
-  const row = page.getByTestId('problem-server')
-  await expect(row).toContainText('Не найден адрес сервера')
-  await expect(row).not.toContainText('dial tcp')
+  await expect(page.getByTestId('status')).toHaveText('Данные не доходят до бота')
+  await expect(page.getByTestId('summary')).toContainText('Не найден адрес сервера')
+  await expect(page.getByTestId('summary')).not.toContainText('dial tcp')
+  await expect(page.getByTestId('fact-bot-word')).toHaveText('Не доходят')
+  await expect(page.getByTestId('fact-bot')).toContainText('Последние данные: 10:55, 3 ч 10 мин назад')
   await shot(page, 'home-delivery-error')
-  await row.getByRole('button', { name: 'Исправить' }).click()
+  await page.getByTestId('fix-action').click()
   await expect(page.getByRole('region', { name: 'Доставка' })).toBeVisible()
 })
 
-test('an empty day says so instead of showing zeros', async ({ page }) => {
+test('no bot address: the status says it and the button leads to the delivery page', async ({ page }) => {
+  await launch(page, 'noAddress')
+  await expect(page.getByTestId('status')).toHaveText('Адрес бота не задан')
+  await expect(page.getByTestId('fact-bot-word')).toHaveText('Не настроено')
+  await shot(page, 'home-no-address')
+  await page.getByTestId('fix-action').click()
+  await expect(page.getByRole('region', { name: 'Доставка' })).toBeVisible()
+})
+
+test('an empty day says so instead of showing zeros, and the bot fact says nothing was sent yet', async ({ page }) => {
   await launch(page, 'emptyDay')
   await expect(page.getByText('Данных за сегодня пока нет')).toBeVisible()
   await expect(page.getByTestId('screen-time')).toHaveCount(0)
-  await expect(page.getByTestId('delivery-line')).toHaveText('Ничего ещё не доставлено')
+  await expect(page.getByTestId('fact-bot')).toContainText('Данные ещё не отправлялись')
+  await expect(page.getByTestId('status')).toHaveText('Бот пока не получил данных')
   await shot(page, 'home-empty')
 })
 
@@ -125,7 +204,7 @@ test('band data not passed on: the day says the new sleep and workouts are still
   expect(await calls(page)).toContainEqual(['openCheck', 'band_sync'])
   await expect(page.getByTestId('status')).toHaveText('Всё работает')
   await page.getByTestId('open-permissions').click()
-  await expect(page.getByTestId('check-band_sync').getByRole('button', { name: 'Открыть' })).toBeVisible()
+  await expect(page.getByTestId('check-band_sync').getByRole('button', { name: 'Открыть Mi Fitness' })).toBeVisible()
 })
 
 test('band data passed on recently: nothing about the band on the day', async ({ page }) => {

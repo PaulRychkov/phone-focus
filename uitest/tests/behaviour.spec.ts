@@ -43,7 +43,7 @@ test('leaving the app never asks anything and never turns it off', async ({ page
 test('pages stack: back from the page opened from another page returns to it', async ({ page }) => {
   await launch(page, 'deliveryError')
   await visit(page, 'permissions')
-  await page.getByTestId('check-server').getByRole('button', { name: 'Исправить' }).click()
+  await page.getByTestId('check-server').getByRole('button', { name: 'Открыть доставку' }).click()
   await expect(page.getByRole('region', { name: 'Доставка' })).toBeVisible()
   await page.getByTestId('back').last().click()
   await expect(page.getByRole('region', { name: 'Доставка' })).toHaveCount(0)
@@ -55,7 +55,7 @@ test('pages stack: back from the page opened from another page returns to it', a
 test('the back arrow and Escape work like the system button', async ({ page }) => {
   await launch(page)
   await visit(page, 'stats')
-  await page.getByRole('button', { name: 'Назад' }).click()
+  await page.getByRole('button', { name: 'Назад', exact: true }).click()
   await expect(page.getByRole('region', { name: 'Статистика' })).toHaveCount(0)
   await visit(page, 'permissions')
   await page.keyboard.press('Escape')

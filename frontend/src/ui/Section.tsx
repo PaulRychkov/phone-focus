@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from 'react'
+import { Card } from './Card'
 
 interface SectionProps {
   title: string
@@ -6,15 +7,15 @@ interface SectionProps {
   leading?: ReactNode
   action?: ReactNode
   note?: ReactNode
-  list?: boolean
+  bare?: boolean
   children: ReactNode
 }
 
-export function Section({ title, count, leading, action, note, list = true, children }: SectionProps) {
+export function Section({ title, count, leading, action, note, bare = false, children }: SectionProps) {
   const id = useId()
   return (
     <section aria-labelledby={id} className="mt-6">
-      <div className="flex items-center justify-between gap-2 px-4 pb-1">
+      <div className="flex items-center justify-between gap-2 px-4 pb-2">
         <h2 id={id} className="flex min-w-0 items-center gap-2 text-section">
           {leading}
           <span className="min-w-0 break-words">
@@ -25,7 +26,7 @@ export function Section({ title, count, leading, action, note, list = true, chil
         {action}
       </div>
       {note && <p className="px-4 pb-2 text-secondary text-muted">{note}</p>}
-      {list ? <div role="list">{children}</div> : children}
+      {bare ? children : <Card role="list">{children}</Card>}
     </section>
   )
 }

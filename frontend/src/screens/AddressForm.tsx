@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { bridge, type Status } from '../bridge'
-import { Button, Field, Section } from '../ui'
+import { Button, Card, Field, Section } from '../ui'
 
 const URL_PATTERN = /^https?:\/\/\S+$/i
 
@@ -22,8 +22,8 @@ export function AddressForm({ status, onSaved }: { status: Status; onSaved: () =
     onSaved()
   }
   return (
-    <Section title="Куда отправлять" list={false}>
-      <div className="mt-2 flex flex-col gap-4">
+    <Section title="Куда отправлять" bare>
+      <Card className="flex flex-col gap-4 py-4" data-testid="address-form">
         <Field
           label="Адрес бота"
           value={url}
@@ -62,7 +62,7 @@ export function AddressForm({ status, onSaved }: { status: Status; onSaved: () =
             </p>
           )}
         </div>
-      </div>
+      </Card>
     </Section>
   )
 }

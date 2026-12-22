@@ -3,7 +3,7 @@ import { appsByTime, categoryRows, distractingShare } from '../derive'
 import { formatDuration } from '../format'
 import type { FocusData } from '../hooks/useFocusData'
 import { categoryName } from '../labels'
-import { Bar, Button, Dot, Empty, Row, Section } from '../ui'
+import { Bar, Button, Card, Dot, Empty, Row, Section } from '../ui'
 import { ScreenFigure } from './ScreenFigure'
 
 const FIRST_PAGE = 30
@@ -21,20 +21,27 @@ export function Stats({ data }: { data: FocusData }) {
   const total = today.total_foreground_seconds
   return (
     <>
-      <Section title="Сегодня" list={false}>
-        <ScreenFigure seconds={today.total_foreground_seconds} unlocks={today.unlocks} />
-        <div role="list" className="mt-3">
-          <Row
-            title={
-              <span className="inline-flex items-center gap-2">
-                <Dot tone="bad" />
-                Отвлекающие
-              </span>
-            }
-            value={`${formatDuration(distracting.seconds)} · ${distracting.percent}%`}
-            data-testid="distracting"
-          />
-        </div>
+      <Section title="Сегодня" bare>
+        <Card>
+          <ScreenFigure seconds={today.total_foreground_seconds} unlocks={today.unlocks} />
+          <div role="list" className="border-t border-hairline">
+            <Row
+              title={
+                <span className="inline-flex items-center gap-2">
+                  <Dot tone="bad" />
+                  Отвлекающие
+                </span>
+              }
+              value={`${formatDuration(distracting.seconds)} · ${distracting.percent}%`}
+              data-testid="distracting"
+              below={
+                <div className="px-4 pb-3">
+                  <Bar share={distracting.percent / 100} tone="accent" />
+                </div>
+              }
+            />
+          </div>
+        </Card>
       </Section>
 
       <Section title="Категории" count={rows.length}>
@@ -52,9 +59,8 @@ export function Stats({ data }: { data: FocusData }) {
               )
             }
             value={formatDuration(row.seconds)}
-            divider={false}
             below={
-              <div className="px-2 pb-3">
+              <div className="px-4 pb-3">
                 <Bar share={total > 0 ? row.seconds / total : 0} />
               </div>
             }
@@ -72,7 +78,7 @@ export function Stats({ data }: { data: FocusData }) {
           />
         ))}
         {apps.length > limit && (
-          <div className="mt-2 flex justify-center">
+          <div className="flex justify-center border-t border-hairline">
             <Button variant="text" onClick={() => setLimit(limit + NEXT_PAGE)}>
               Показать ещё
             </Button>

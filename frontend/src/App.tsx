@@ -33,7 +33,7 @@ export default function App() {
       case 'stats':
         return <Stats data={loaded} />
       case 'app':
-        return <AppSettings data={loaded} refresh={refresh} askTurnOff={askTurnOff} />
+        return <AppSettings data={loaded} refresh={refresh} open={open} askTurnOff={askTurnOff} />
     }
   }
 

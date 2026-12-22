@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { audit, launch, PAGE_VIEWS, setTextScale, shot, visit, type View } from './helpers'
 import { scenarios, type ScenarioName } from './fixtures'
 
-const WIDTHS = [360, 390, 412]
+const WIDTHS = [360, 393, 412]
 const ALLOWED_SIZES = [12, 14, 16, 20, 28]
 const SCENARIOS = Object.keys(scenarios) as ScenarioName[]
 const VIEWS: View[] = ['home', ...PAGE_VIEWS]
@@ -12,7 +12,7 @@ const PAGE_SHOT_SCENARIOS: ScenarioName[] = ['healthy', 'manyProblems', 'deliver
 test.describe.configure({ timeout: LONG_TEST_MS })
 
 for (const name of SCENARIOS) {
-  test(`${name}: nothing leaves the screen at 360, 390 and 412 wide`, async ({ page }) => {
+  test(`${name}: nothing leaves the screen at 360, 393 and 412 wide`, async ({ page }) => {
     await launch(page, name)
     for (const width of WIDTHS) {
       await page.setViewportSize({ width, height: 800 })
@@ -68,7 +68,7 @@ for (const name of SCENARIOS) {
     }
   })
 
-  test(`${name}: screenshots of every screen at 360, 390 and 412`, async ({ page }) => {
+  test(`${name}: screenshots of every screen at 360, 393 and 412`, async ({ page }) => {
     await launch(page, name)
     for (const width of WIDTHS) {
       await page.setViewportSize({ width, height: 844 })

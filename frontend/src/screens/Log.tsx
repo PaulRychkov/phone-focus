@@ -5,7 +5,7 @@ import { dayKey, formatDay, formatTime } from '../format'
 import { humanizeLogMessage } from '../humanize'
 import type { FocusData } from '../hooks/useFocusData'
 import { areaName, LOG_LEVEL_WORDS } from '../labels'
-import { Button, Dot, Empty, Row, Section, Segmented } from '../ui'
+import { Button, Dot, Empty, Section, Segmented } from '../ui'
 
 const FIRST_PAGE = 50
 const NEXT_PAGE = 100
@@ -29,19 +29,24 @@ function groupByDay(entries: LogEntry[]): DayGroup[] {
   return groups
 }
 
-function EntryMeta({ entry }: { entry: LogEntry }) {
+function Entry({ entry }: { entry: LogEntry }) {
   const word = LOG_LEVEL_WORDS[entry.level]
   return (
-    <span className="inline-flex flex-wrap items-center gap-x-2">
-      <span>{formatTime(entry.t)}</span>
-      <span>{areaName(entry.area)}</span>
-      {word && (
-        <span className="inline-flex items-center gap-2 text-ink">
-          <Dot tone={entry.level === 'error' ? 'bad' : 'warn'} />
-          {word}
-        </span>
-      )}
-    </span>
+    <div role="listitem" data-testid="log-entry" className="flex gap-3 border-t border-hairline px-4 py-3 first:border-t-0">
+      <span className="w-12 shrink-0 pt-0.5 text-secondary text-muted">{formatTime(entry.t)}</span>
+      <div className="min-w-0 flex-1">
+        <p className="break-words text-body">{humanizeLogMessage(entry.msg)}</p>
+        <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-secondary text-muted">
+          <span>{areaName(entry.area)}</span>
+          {word && (
+            <span className="inline-flex items-center gap-2 font-medium text-ink">
+              <Dot tone={entry.level === 'error' ? 'bad' : 'warn'} />
+              {word}
+            </span>
+          )}
+        </p>
+      </div>
+    </div>
   )
 }
 
@@ -86,12 +91,7 @@ export function Log({ data }: { data: FocusData }) {
       {groups.map((group) => (
         <Section key={group.key} title={formatDay(group.at)}>
           {group.entries.map((entry, index) => (
-            <Row
-              key={`${entry.t}-${index}`}
-              data-testid="log-entry"
-              eyebrow={<EntryMeta entry={entry} />}
-              title={humanizeLogMessage(entry.msg)}
-            />
+            <Entry key={`${entry.t}-${index}`} entry={entry} />
           ))}
         </Section>
       ))}

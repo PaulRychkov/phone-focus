@@ -49,7 +49,7 @@ export default {
       secondary: ['0.875rem', { lineHeight: '1.4286' }],
       caption: ['0.75rem', { lineHeight: '1.3333' }],
     },
-    borderRadius: { none: '0px', control: '12px', dialog: '16px', sheet: '24px', full: '9999px' },
+    borderRadius: { none: '0px', control: '12px', card: '16px', dialog: '16px', sheet: '24px', full: '9999px' },
     borderColor: ({ theme }) => ({ ...theme('colors'), DEFAULT: palette.hairline }),
     boxShadow: {
       none: 'none',
@@ -62,10 +62,12 @@ export default {
         pageIn: { from: { opacity: '0', transform: 'translateX(24px)' }, to: { opacity: '1', transform: 'none' } },
         dialogIn: { from: { opacity: '0', transform: 'translateY(8px)' }, to: { opacity: '1', transform: 'none' } },
         fadeIn: { from: { opacity: '0' }, to: { opacity: '1' } },
+        sheetIn: { from: { opacity: '0', transform: 'translateY(32px)' }, to: { opacity: '1', transform: 'none' } },
       },
       animation: {
         'page-in': `pageIn 300ms ${easing}`,
         'dialog-in': `dialogIn 200ms ${easing}`,
+        'sheet-in': `sheetIn 250ms ${easing}`,
         'fade-in': `fadeIn 150ms ${easing}`,
         'skeleton-in': `fadeIn 150ms ${easing} 400ms both`,
       },
