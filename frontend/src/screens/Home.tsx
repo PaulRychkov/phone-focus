@@ -7,7 +7,6 @@ import { countOf } from '../format'
 import type { FocusData } from '../hooks/useFocusData'
 import type { PageId } from '../hooks/useNavigation'
 import { AppBar, Button, Card, Notice, Row, Skeleton, StateIcon } from '../ui'
-import { AutostartDialog } from './AutostartDialog'
 import { Today } from './Today'
 
 const SETTLE_MS = 1500
@@ -57,11 +56,10 @@ function FactRow({ fact, open }: { fact: Fact; open: (page: PageId) => void }) {
 interface HeroProps {
   assessment: Assessment
   go: (fix: Fix) => void
-  verify: () => void
   open: (page: PageId) => void
 }
 
-function Hero({ assessment, go, verify, open }: HeroProps) {
+function Hero({ assessment, go, open }: HeroProps) {
   const [fix, ...rest] = assessment.fixes
   return (
     <Card className="mt-4" data-testid="hero">
@@ -92,11 +90,6 @@ function Hero({ assessment, go, verify, open }: HeroProps) {
             <Button variant="filled" full onClick={() => go(fix)} data-testid="fix-action">
               {fix.action}
             </Button>
-            {fix.verifiable && (
-              <Button variant="text" full onClick={verify} data-testid="fix-verify">
-                Я включил — проверить автозапуск
-              </Button>
-            )}
           </div>
         </div>
       ) : (
@@ -116,10 +109,14 @@ function Hero({ assessment, go, verify, open }: HeroProps) {
   )
 }
 
+function permissionsHint({ fixes, facts }: Assessment): string {
+  if (fixes.length > 0) return `Исправить: ${fixes.length}`
+  return facts.some((fact) => fact.quiet) ? 'Проверяется' : 'Всё в порядке'
+}
+
 function HomeBody({ data, open, refresh }: HomeProps & { data: FocusData }) {
   const { status, snapshot, checks, delivery, connected } = data
   const [measuring, setMeasuring] = useState(false)
-  const [verifying, setVerifying] = useState(false)
   const assessment = assess({ checks, delivery, snapshot, connected })
   const measure = () => {
     if (measuring) return
@@ -141,7 +138,7 @@ function HomeBody({ data, open, refresh }: HomeProps & { data: FocusData }) {
           <Notice>Служба сбора не ответила вовремя. Показаны последние полученные данные.</Notice>
         </div>
       )}
-      <Hero assessment={assessment} go={go} verify={() => setVerifying(true)} open={open} />
+      <Hero assessment={assessment} go={go} open={open} />
 
       <Card className="mt-4" data-testid="facts">
         {connected && (
@@ -165,7 +162,7 @@ function HomeBody({ data, open, refresh }: HomeProps & { data: FocusData }) {
           <Row
             title="Разрешения"
             leading={<ShieldCheck aria-hidden className="h-6 w-6 shrink-0 text-accent" />}
-            hint={assessment.fixes.length > 0 ? `Исправить: ${assessment.fixes.length}` : 'Всё в порядке'}
+            hint={permissionsHint(assessment)}
             chevron
             onClick={() => open('permissions')}
             data-testid="open-permissions"
@@ -202,7 +199,6 @@ function HomeBody({ data, open, refresh }: HomeProps & { data: FocusData }) {
           />
         </Card>
       </div>
-      {verifying && <AutostartDialog onClose={() => setVerifying(false)} />}
     </>
   )
 }

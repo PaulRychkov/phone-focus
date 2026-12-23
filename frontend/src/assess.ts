@@ -1,13 +1,10 @@
 import type { Check, Delivery, Snapshot } from './bridge'
-import { explanation, lastDeliveredAt, leadSentence } from './derive'
+import { explanation, isDataNote, isPhoneSetting, lastDeliveredAt, leadSentence } from './derive'
 import { formatAgo, formatMoment, sentence } from './format'
 import type { PageId } from './hooks/useNavigation'
 import type { Tone } from './ui'
 
-export const SILENT_AFTER_MS = 25 * 60 * 1000
-export const STALE_DELIVERY_MS = 30 * 60 * 1000
-
-const PHONE_SETTINGS = new Set(['autostart', 'night'])
+export const STALE_DELIVERY_MS = 60 * 60 * 1000
 
 const PRIORITY = [
   'service',
@@ -43,6 +40,7 @@ export interface Fact {
   word: string
   detail: string
   page: PageId
+  quiet?: boolean
 }
 
 export interface Fix {
@@ -53,7 +51,6 @@ export interface Fix {
   action: string
   bridgeId?: string
   page?: PageId
-  verifiable?: boolean
 }
 
 export interface Assessment {
@@ -85,9 +82,9 @@ const rankOf = (check: Check) => {
 }
 
 export function isOpen(check: Check): boolean {
-  if (check.id === 'band_sync') return false
+  if (isDataNote(check)) return false
   if (check.state === 'missing' || check.state === 'warn') return true
-  return check.state === 'unknown' && PHONE_SETTINGS.has(check.id)
+  return check.state === 'unknown' && isPhoneSetting(check) && !check.waiting
 }
 
 export function openChecks(checks: Check[]): Check[] {
@@ -146,16 +143,16 @@ function botFact({ delivery }: AssessInput, now: number): Fact {
 }
 
 const BROKEN_PHRASES: Record<string, string> = {
-  autostart: 'автозапуск не работает',
-  night: 'ночью сбор останавливается',
+  autostart: 'телефон останавливал сбор',
+  night: 'ночью сбор прерывался',
   battery: 'батарея оптимизирует Focus',
   background: 'фон ограничен',
   data: 'экономия трафика мешает',
 }
 
 const UNCHECKED_NAMES: Record<string, string> = {
-  autostart: 'автозапуск',
-  night: 'ночная оптимизация',
+  autostart: 'работа без остановок',
+  night: 'работа ночью',
 }
 
 const phrases = (checks: Check[], names: Record<string, string>) => checks.map((check) => names[check.id] ?? check.title.toLowerCase()).join(', ')
@@ -167,16 +164,32 @@ function backgroundFact({ checks }: AssessInput): Fact {
     .filter((check): check is Check => check !== undefined)
   const broken = watched.filter((check) => check.state === 'missing')
   if (broken.length > 0) {
-    return { ...base, title: 'Работа в фоне нарушена', tone: 'bad', word: 'Не работает', detail: sentence(phrases(broken, BROKEN_PHRASES)) }
+    return { ...base, title: 'Работа в фоне прерывалась', tone: 'bad', word: 'Прерывалась', detail: sentence(phrases(broken, BROKEN_PHRASES)) }
   }
   const unchecked = watched.filter((check) => check.state === 'unknown')
+  if (unchecked.length > 0 && unchecked.every((check) => check.waiting)) {
+    return { ...base, title: 'Работа в фоне проверяется', tone: 'unknown', word: 'Проверяется', detail: explanation(unchecked[0], null).split('. ')[0], quiet: true }
+  }
   if (unchecked.length > 0) {
     return { ...base, title: 'Работа в фоне не проверена', tone: 'unknown', word: 'Не проверена', detail: `Не проверено: ${phrases(unchecked, UNCHECKED_NAMES)}` }
   }
-  return { ...base, title: 'Работа в фоне проверена', tone: 'ok', word: 'Работает', detail: 'Автозапуск и ночь проверены' }
+  return { ...base, title: 'Работа в фоне проверена', tone: 'ok', word: 'Работает', detail: 'Днём и ночью без остановок' }
 }
 
 const SETTINGS_OF_FOCUS = 'Откроется страница Focus: Приложения → Focus → Использование батареи.'
+
+const lockFix = (check: Check): Fix => ({
+  check,
+  title: 'Телефон останавливал Focus',
+  text: leadSentence(check),
+  steps: [
+    'Откройте список недавних приложений и найдите карточку Focus.',
+    'В меню карточки выберите замок: очистка её больше не тронет.',
+    'Вернитесь сюда и нажмите «Карточка закреплена».',
+  ],
+  action: 'Карточка закреплена',
+  bridgeId: 'recents_lock',
+})
 
 export function fixFor(check: Check, delivery: Delivery | null): Fix {
   const happened = () => explanation(check, delivery)
@@ -202,27 +215,35 @@ export function fixFor(check: Check, delivery: Delivery | null): Fix {
         page: 'delivery',
       }
     case 'autostart':
+      if (check.cause === 'cleanup') return lockFix(check)
       return {
         check,
-        title: check.state === 'unknown' ? 'Автозапуск не проверен' : 'Автозапуск не работает',
+        title: check.state === 'unknown' ? 'Разрешите Focus работать в фоне' : 'Телефон останавливал Focus',
         text:
           check.state === 'unknown'
-            ? 'Android не сообщает, включён ли он у Focus. Без автозапуска телефон может остановить сбор и не дать ему вернуться.'
+            ? 'Без этого телефон может остановить сбор и не дать ему вернуться.'
             : leadSentence(check),
-        steps: [SETTINGS_OF_FOCUS, 'Включите «Автозапуск» и «Разрешить фоновую активность».', 'Вернитесь в Focus и нажмите «Проверить автозапуск».'],
+        steps:
+          check.state === 'unknown'
+            ? [SETTINGS_OF_FOCUS, 'Включите «Автозапуск» и «Разрешить фоновую активность».', 'Вернитесь в Focus: дальше он проверит себя сам.']
+            : [SETTINGS_OF_FOCUS, 'Проверьте, что включены «Автозапуск» и «Разрешить фоновую активность».'],
         action: 'Открыть настройки Focus',
         bridgeId: 'background',
-        verifiable: true,
       }
     case 'night':
       return {
         check,
-        title: check.state === 'unknown' ? 'Ночная оптимизация не проверена' : 'Ночью сбор останавливается',
+        title: check.state === 'unknown' ? 'Разрешите Focus работать ночью' : 'Ночью сбор прерывался',
         text:
           check.state === 'unknown'
-            ? 'Выключите её заранее: Focus проверит это сам этой ночью, и утром здесь будет «Работает».'
+            ? 'Ночью Focus проверит себя сам, и утром здесь будет ответ.'
             : leadSentence(check),
-        steps: ['Откроются настройки батареи.', 'Дополнительные настройки → выключите «Оптимизация в режиме сна».'],
+        steps: [
+          'Откроются настройки батареи.',
+          check.state === 'unknown'
+            ? 'Дополнительные настройки → выключите «Оптимизация в режиме сна».'
+            : 'Дополнительные настройки → проверьте, что «Оптимизация в режиме сна» выключена.',
+        ],
         action: 'Открыть настройки батареи',
         bridgeId: 'night',
       }
@@ -313,8 +334,11 @@ export function fixFor(check: Check, delivery: Delivery | null): Fix {
 function verdict(fixes: Fix[], facts: Fact[]): Pick<Assessment, 'tone' | 'headline' | 'summary'> {
   const top = fixes[0]
   if (top) return { tone: top.check.state === 'missing' ? 'bad' : 'attention', headline: top.title, summary: top.text }
-  const unsettled = facts.find((fact) => fact.tone !== 'ok')
+  const unsettled = facts.find((fact) => fact.tone !== 'ok' && !fact.quiet)
   if (unsettled) return { tone: unsettled.tone === 'bad' ? 'bad' : 'attention', headline: unsettled.title, summary: unsettled.detail + '.' }
+  if (facts.some((fact) => fact.quiet)) {
+    return { tone: 'ok', headline: 'Сбор идёт', summary: 'Исправлять нечего. Работу в фоне Focus проверяет сам.' }
+  }
   return { tone: 'ok', headline: 'Всё работает', summary: 'Сбор, доставка и работа в фоне в порядке.' }
 }
 

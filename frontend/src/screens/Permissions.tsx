@@ -1,12 +1,10 @@
-import { useState } from 'react'
 import { bridge, type Check } from '../bridge'
 import { fixFor, isOpen, openChecks } from '../assess'
-import { checkGroup, checkKind, checkTone, explanation, groupCount, leadSentence, statusWord, type CheckGroup } from '../derive'
+import { checkGroup, checkKind, checkTone, explanation, groupCount, groupCountText, leadSentence, statusWord, type CheckGroup } from '../derive'
 import { countOf } from '../format'
 import type { FocusData } from '../hooks/useFocusData'
 import type { PageId } from '../hooks/useNavigation'
 import { Button, Card, Empty, Row, Section, StateIcon } from '../ui'
-import { AutostartDialog } from './AutostartDialog'
 
 const SETTLE_MS = 1500
 
@@ -16,7 +14,7 @@ const SECTIONS: Array<{ group: CheckGroup; title: string; note?: string; counted
   {
     group: 'background',
     title: 'Работа в фоне',
-    note: 'Android не показывает приложениям, включены ли автозапуск и ночная оптимизация, поэтому Focus проверяет их сам.',
+    note: 'Android не показывает приложениям эти настройки, поэтому Focus судит по делу: останавливал ли телефон сбор после того, как вы их открывали.',
     counted: true,
   },
   { group: 'access', title: 'Доступ к данным', counted: true },
@@ -38,7 +36,6 @@ interface PermissionsProps {
 
 export function Permissions({ data, open, refresh }: PermissionsProps) {
   const { checks, delivery } = data
-  const [testing, setTesting] = useState(false)
   if (checks.length === 0) return <Empty title="Проверка доступна только на телефоне" />
 
   const problems = openChecks(checks)
@@ -67,27 +64,10 @@ export function Permissions({ data, open, refresh }: PermissionsProps) {
     )
   }
 
-  const buttons = (check: Check) => {
-    const fix = fixFor(check, delivery)
-    const main = (
-      <Button key="main" size="sm" variant={check.id === primaryId ? 'filled' : 'tonal'} onClick={() => act(check)}>
-        {fix.action}
-      </Button>
-    )
-    if (check.id === 'autostart') {
-      return [
-        main,
-        <Button key="test" size="sm" onClick={() => setTesting(true)} data-testid="autostart-test">
-          Проверить автозапуск
-        </Button>,
-      ]
-    }
-    return [main]
-  }
-
   const row = (check: Check, showDetail: boolean) => {
     const ok = check.state === 'ok'
     const phone = checkKind(check) === 'phone'
+    const settled = ok || check.waiting === true
     const leading = <StateIcon tone={checkTone(check)} />
     if (ok && !phone) {
       return (
@@ -108,17 +88,11 @@ export function Permissions({ data, open, refresh }: PermissionsProps) {
     }
     const below = (
       <>
-        {!ok && steps(check)}
+        {steps(check)}
         <div className={`flex flex-wrap gap-2 pb-3 ${INDENT}`}>
-          {ok ? (
-            check.id === 'autostart' && (
-              <Button size="sm" onClick={() => setTesting(true)} data-testid="autostart-test">
-                Проверить снова
-              </Button>
-            )
-          ) : (
-            buttons(check)
-          )}
+          <Button size="sm" variant={check.id === primaryId ? 'filled' : 'tonal'} onClick={() => act(check)}>
+            {fixFor(check, delivery).action}
+          </Button>
         </div>
       </>
     )
@@ -133,18 +107,19 @@ export function Permissions({ data, open, refresh }: PermissionsProps) {
             <span data-testid={`status-${check.id}`} className="block font-medium text-ink">
               {word(check)}
             </span>
-            {(!phone || check.state !== 'unknown') && <span className="block">{phone ? leadSentence(check) : explanation(check, delivery)}</span>}
+            {(!phone || check.state !== 'unknown' || check.waiting) && (
+              <span className="block">{phone && !check.waiting ? leadSentence(check) : explanation(check, delivery)}</span>
+            )}
           </>
         }
-        below={ok && check.id !== 'autostart' ? undefined : below}
+        below={settled ? undefined : below}
       />
     )
   }
 
   const groupStats = SECTIONS.filter((section) => section.counted)
     .map((section) => {
-      const { done, total } = groupCount(checks, section.group)
-      return `${section.title}: ${done} из ${total}`
+      return `${section.title}: ${groupCountText(groupCount(checks, section.group))}`
     })
     .join(' · ')
 
@@ -155,7 +130,7 @@ export function Permissions({ data, open, refresh }: PermissionsProps) {
           <StateIcon tone={problems.length === 0 ? 'ok' : problems.some((check) => check.state === 'missing') ? 'bad' : 'attention'} size="lg" />
           <div className="min-w-0 flex-1">
             <h2 className="break-words text-title" data-testid="permissions-verdict">
-              {problems.length === 0 ? 'Всё в порядке' : `Нужно исправить: ${countOf(problems.length, ['пункт', 'пункта', 'пунктов'])}`}
+              {problems.length === 0 ? (checks.some((check) => check.waiting) ? 'Исправлять нечего' : 'Всё в порядке') : `Нужно исправить: ${countOf(problems.length, ['пункт', 'пункта', 'пунктов'])}`}
             </h2>
             <p className="mt-1 break-words text-secondary text-muted">{groupStats}</p>
           </div>
@@ -184,7 +159,6 @@ export function Permissions({ data, open, refresh }: PermissionsProps) {
         <Row title="Сведения о приложении" chevron onClick={bridge.openAppDetails} data-testid="open-app-details" />
         <Row title="Список автозапуска" chevron onClick={() => bridge.openCheck('autostart')} data-testid="open-autostart-list" />
       </Section>
-      {testing && <AutostartDialog onClose={() => setTesting(false)} />}
     </>
   )
 }

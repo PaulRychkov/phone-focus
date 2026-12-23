@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { calls } from './fakeBridge'
-import { launch, shot, visit } from './helpers'
+import { launch, redMarks, shot, visit } from './helpers'
 
 test('permissions: the verdict, three groups, every row says its own state, problems first', async ({ page }) => {
   await launch(page, 'manyProblems')
@@ -22,9 +22,9 @@ test('permissions: the verdict, three groups, every row says its own state, prob
   await expect(page.getByTestId('status-unused')).toHaveText('В порядке')
   await expect(page.getByTestId('check-usage')).toContainText('Без него нет экрана')
   await expect(page.getByTestId('check-health_steps').getByRole('button')).toHaveCount(0)
-  await expect(page.getByTestId('status-autostart')).toHaveText('Не проверен')
+  await expect(page.getByTestId('status-autostart')).toHaveText('Не проверена')
   await expect(page.getByTestId('status-night')).toHaveText('Не проверена')
-  await expect(page.getByTestId('check-night')).not.toContainText('Android не сообщает эту настройку')
+  await expect(page.getByTestId('check-night')).not.toContainText('Android не сообщает')
   await expect(page.getByTestId('steps-night')).toContainText('выключите «Оптимизация в режиме сна»')
   await expect(page.getByTestId('check-service')).toContainText('Последний замер 15 декабря, 14:00 (по будильнику)')
   await expect(page.getByTestId('status-service')).toHaveText('Идёт')
@@ -55,13 +55,13 @@ test('permissions: the phone settings come first and say where to tap, and the c
   await launch(page, 'autostartOff')
   await visit(page, 'permissions')
   await expect(page.getByTestId('permissions-verdict')).toHaveText('Нужно исправить: 2 пункта')
-  await expect(page.getByTestId('status-autostart')).toHaveText('Не работает')
+  await expect(page.getByTestId('status-autostart')).toHaveText('Прерывалась')
   await expect(page.getByTestId('check-autostart')).toContainText('15 декабря, 11:06 телефон остановил Focus')
   await expect(page.getByTestId('steps-autostart')).toContainText('Приложения → Focus → Использование батареи')
-  await expect(page.getByTestId('steps-autostart')).toContainText('Включите «Автозапуск» и «Разрешить фоновую активность»')
+  await expect(page.getByTestId('steps-autostart')).toContainText('Проверьте, что включены «Автозапуск» и «Разрешить фоновую активность»')
   await expect(page.getByTestId('steps-night')).toContainText('Дополнительные настройки → выключите «Оптимизация в режиме сна»')
   const first = page.getByRole('region', { name: 'Разрешения', exact: true }).locator('section').first().getByRole('listitem').first()
-  await expect(first).toContainText('Автозапуск')
+  await expect(first).toContainText('Работа без остановок')
   await shot(page, 'permissions-autostart-off', true)
   await page.getByTestId('check-night').getByRole('button', { name: 'Открыть настройки батареи' }).click()
   expect(await calls(page)).toContainEqual(['openCheck', 'night'])
@@ -71,16 +71,22 @@ test('permissions: the phone settings come first and say where to tap, and the c
   expect(await calls(page)).toContainEqual(['openCheck', 'autostart'])
   await page.getByTestId('open-app-details').click()
   expect(await calls(page)).toContainEqual(['openAppDetails'])
-  await page.getByTestId('autostart-test').click()
-  await expect(page.getByTestId('autostart-dialog')).toContainText('Focus закроется')
-  await shot(page, 'permissions-autostart-dialog')
-  await page.getByTestId('autostart-cancel').click()
-  await expect(page.getByTestId('autostart-dialog')).toHaveCount(0)
-  expect(await calls(page)).not.toContainEqual(['testAutostart'])
-  await page.getByTestId('autostart-test').click()
-  await page.getByTestId('autostart-confirm').click()
-  expect(await calls(page)).toContainEqual(['testAutostart'])
-  await expect(page.getByTestId('autostart-dialog')).toHaveCount(0)
+})
+
+test('permissions: after the settings were opened nothing is red and the rows say what is awaited and why the old stop does not count', async ({ page }) => {
+  await launch(page, 'settingsSeen')
+  await visit(page, 'permissions')
+  await expect(page.getByTestId('permissions-verdict')).toHaveText('Исправлять нечего')
+  await expect(page.getByTestId('permissions-summary')).toContainText('Работа в фоне: 5 из 7, проверяется 2')
+  await expect(page.getByTestId('status-autostart')).toHaveText('Проверяется')
+  await expect(page.getByTestId('status-night')).toHaveText('Проверяется')
+  await expect(page.getByTestId('check-autostart')).toContainText('Прошлая остановка, 14 декабря, 19:20, не в счёт')
+  await expect(page.getByTestId('steps-autostart')).toHaveCount(0)
+  await expect(page.getByTestId('steps-night')).toHaveCount(0)
+  await expect(page.getByTestId('check-night').getByRole('button')).toHaveCount(0)
+  await expect(page.getByTestId('check-autostart').getByRole('button')).toHaveCount(0)
+  expect(await redMarks(page)).toBe(0)
+  await shot(page, 'permissions-settings-seen', true)
 })
 
 test('permissions: exactly one filled button, on the first problem', async ({ page }) => {

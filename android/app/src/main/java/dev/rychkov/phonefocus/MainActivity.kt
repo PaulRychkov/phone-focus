@@ -281,6 +281,7 @@ class MainActivity : Activity() {
                     SamplerService.cycleAsync(app, "manual")
                 }
                 "server" -> SamplerService.cycleAsync(app, "manual")
+                "recents_lock" -> Recents.noteLocked(app)
                 "health", "health_sleep", "health_exercise", "health_steps", "health_heart", "health_body", "health_background" -> requestHealth()
                 "health_sleep_data" -> runOnUiThread { open(HealthSync.homeIntent()) }
                 "health_data", "health_workout_data", "health_body_data", "band_sync" -> runOnUiThread {
@@ -304,9 +305,6 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun sampleNow() = SamplerService.cycleAsync(applicationContext, "manual")
-
-        @JavascriptInterface
-        fun testAutostart() = runOnUiThread { SelfStart.run(this@MainActivity) }
 
         @JavascriptInterface
         fun save(url: String, token: String, chat: String) {

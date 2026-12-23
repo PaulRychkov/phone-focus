@@ -9,6 +9,8 @@ export interface CheckFixture {
   detail: string
   action: string
   required: boolean
+  waiting?: boolean
+  cause?: string
 }
 
 export interface LogFixture {
@@ -58,17 +60,17 @@ const baseChecks = (): CheckFixture[] => [
   check('unused', 'Не отзывать разрешения', 'ok', 'система не заберёт разрешения у неоткрываемого приложения', 'Отключить', false),
   check(
     'autostart',
-    'Автозапуск',
+    'Работа без остановок',
     'unknown',
-    'не проверен: Android не сообщает эту настройку. Включи «Автозапуск» и нажми «Проверить» — Focus закроется и должен сам запуститься через полминуты',
+    'не проверена: Android не сообщает приложениям, включён ли «Автозапуск». Включи «Автозапуск» и «Разрешить фоновую активность», дальше Focus проверит себя сам',
     'Открыть',
     true,
   ),
   check(
     'night',
-    'Ночная оптимизация батареи',
+    'Работа ночью',
     'unknown',
-    'не проверена: Android не сообщает эту настройку, Focus проверит её сам этой ночью',
+    'не проверена: Android не сообщает приложениям, выключена ли «Оптимизация в режиме сна». Выключи её, а ночью Focus проверит себя сам',
     'Открыть',
     true,
   ),
@@ -79,12 +81,26 @@ const baseChecks = (): CheckFixture[] => [
 const AUTOSTART_UNKNOWN = {
   state: 'unknown' as const,
   detail:
-    'не проверен: Android не сообщает эту настройку. Включи «Автозапуск» и нажми «Проверить» — Focus закроется и должен сам запуститься через полминуты',
+    'не проверена: Android не сообщает приложениям, включён ли «Автозапуск». Включи «Автозапуск» и «Разрешить фоновую активность», дальше Focus проверит себя сам',
 }
 
 const NIGHT_UNKNOWN = {
   state: 'unknown' as const,
-  detail: 'не проверена: Android не сообщает эту настройку, Focus проверит её сам этой ночью',
+  detail: 'не проверена: Android не сообщает приложениям, выключена ли «Оптимизация в режиме сна». Выключи её, а ночью Focus проверит себя сам',
+}
+
+const AUTOSTART_WAITING = {
+  state: 'unknown' as const,
+  waiting: true,
+  detail:
+    'проверяется: с 15.12 13:40 сбор идёт без остановок, ответ будет к 15.12 19:40. Прошлая остановка, 14.12 19:20, не в счёт: она была до того, как открывали настройки',
+}
+
+const NIGHT_WAITING = {
+  state: 'unknown' as const,
+  waiting: true,
+  detail:
+    'проверяется: ответ будет утром, после ближайшей ночи. Прошлая остановка ночью, 14.12 01:36, не в счёт: она была до того, как открывали настройки',
 }
 
 const AUTOSTART_PASSED = {
@@ -346,7 +362,7 @@ export function autostartOff(): Scenario {
         autostart: {
           state: 'missing',
           detail:
-            'не работает: 15.12 11:06 телефон остановил Focus и не давал ему запуститься, пока его не открыли. Включи «Автозапуск» и нажми «Проверить»',
+            'прерывалась: 15.12 11:06 телефон остановил Focus, сбор стоял до 15.12 13:30, пока Focus не открыли. Проверь: Настройки → Приложения → Focus → Использование батареи, «Автозапуск» и «Разрешить фоновую активность» включены',
         },
       },
       unverifiedChecks(),
@@ -358,6 +374,34 @@ export function unverified(): Scenario {
   return { ...healthy(), checks: unverifiedChecks() }
 }
 
+export function settingsSeen(): Scenario {
+  return {
+    ...healthy(),
+    checks: withChecks({
+      autostart: AUTOSTART_WAITING,
+      night: NIGHT_WAITING,
+      health_body_data: {
+        state: 'warn',
+        detail: 'в Health Connect нет ни веса, ни роста: внеси вес в Mi Fitness или напиши его боту',
+      },
+    }),
+  }
+}
+
+export function cleanedUp(): Scenario {
+  return {
+    ...healthy(),
+    checks: withChecks({
+      autostart: {
+        state: 'missing',
+        cause: 'cleanup',
+        detail:
+          'прерывалась: 15.12 11:06 телефон остановил Focus, похоже, при очистке недавних приложений, сбор стоял до 15.12 13:30, пока Focus не открыли. Закрепи Focus замком в списке недавних приложений: тогда очистка его не тронет',
+      },
+    }),
+  }
+}
+
 export function nightOff(): Scenario {
   return {
     ...healthy(),
@@ -365,7 +409,7 @@ export function nightOff(): Scenario {
       night: {
         state: 'missing',
         detail:
-          'не работает: ночью 15.12 03:10 телефон остановил сбор. Выключи «Оптимизация в режиме сна» в дополнительных настройках батареи',
+          'прерывалась: ночью 15.12 03:10 телефон остановил сбор. Проверь: Настройки → Батарея → Дополнительные настройки, «Оптимизация в режиме сна» выключена',
       },
     }),
   }
@@ -395,7 +439,7 @@ export function collectionStopped(): Scenario {
         autostart: {
           state: 'missing',
           detail:
-            'не работает: 15.12 10:30 телефон остановил Focus и не давал ему запуститься, пока его не открыли. Включи «Автозапуск» и нажми «Проверить»',
+            'прерывалась: 15.12 10:30 телефон остановил Focus, сбор стоял до 15.12 14:04, пока Focus не открыли. Проверь: Настройки → Приложения → Focus → Использование батареи, «Автозапуск» и «Разрешить фоновую активность» включены',
         },
       },
       unverifiedChecks(),
@@ -417,7 +461,9 @@ export function noAddress(): Scenario {
 export const scenarios = {
   healthy,
   unverified,
+  settingsSeen,
   autostartOff,
+  cleanedUp,
   nightOff,
   collectionStopped,
   noAddress,

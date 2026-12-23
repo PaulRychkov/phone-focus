@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/PaulRychkov/phone-focus/internal/background"
 	"github.com/PaulRychkov/phone-focus/internal/publish"
 	"github.com/PaulRychkov/phone-focus/internal/state"
 	"github.com/PaulRychkov/phone-focus/internal/stream"
@@ -137,7 +138,7 @@ func LogText() string {
 	if err != nil {
 		return "журнал не прочитан: " + err.Error()
 	}
-	return worklog.Text(entries, time.Local)
+	return worklog.Text(entries, phoneZone())
 }
 
 // Flush sends everything queued. It is a no-op until the address and chat_id are set.
@@ -257,7 +258,7 @@ func prepare(rawEvents string, appInfoJSON string, windowSeconds int64, nowMilli
 		WindowEnd:     now,
 		Seq:           seq + 1,
 		LastSignature: last,
-		Location:      time.Local,
+		Location:      phoneZone(),
 		AppInfo:       info,
 	})
 	snapshot := result.Snapshot
@@ -643,4 +644,13 @@ func joinLines(lines []string) string {
 		out += l
 	}
 	return out
+}
+
+func JudgeBackground(factsJSON string) string {
+	var facts background.Facts
+	if err := json.Unmarshal([]byte(factsJSON), &facts); err != nil {
+		return ""
+	}
+	data, _ := json.Marshal(background.Judge(facts, phoneZone()))
+	return string(data)
 }

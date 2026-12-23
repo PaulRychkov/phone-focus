@@ -1,6 +1,8 @@
 package dev.rychkov.phonefocus
 
 import android.app.Application
+import android.app.NotificationManager
+import android.os.Build
 import focus.Focus
 
 class FocusApp : Application() {
@@ -8,9 +10,14 @@ class FocusApp : Application() {
         super.onCreate()
         SamplerService.configure(this)
         logCrashes()
+        dropOldChannels()
         Exits.note(this)
-        SelfStart.noteStart(this)
         Lifecycle.keepRunning(this)
+    }
+
+    private fun dropOldChannels() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        runCatching { getSystemService(NotificationManager::class.java).deleteNotificationChannel(SELF_CHECK_CHANNEL) }
     }
 
     private fun logCrashes() {
@@ -23,5 +30,6 @@ class FocusApp : Application() {
 
     private companion object {
         const val CRASH_TEXT = 1200
+        const val SELF_CHECK_CHANNEL = "checks"
     }
 }

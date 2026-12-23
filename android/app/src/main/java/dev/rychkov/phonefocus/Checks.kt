@@ -27,7 +27,7 @@ object Checks {
     const val UNKNOWN = "unknown"
 
     private const val STATES = "check_states"
-    private const val SILENT_AFTER_MS = 25L * 60 * 1000
+    private const val SILENT_AFTER_MS = Exits.FROZEN_GAP_MS
 
     private val runtimeIds = setOf("service", "server")
 
@@ -38,6 +38,8 @@ object Checks {
         val detail: String,
         val action: String,
         val required: Boolean,
+        val waiting: Boolean = false,
+        val cause: String = "",
     ) {
         fun json(): JSONObject = JSONObject()
             .put("id", id)
@@ -46,6 +48,8 @@ object Checks {
             .put("detail", detail)
             .put("action", action)
             .put("required", required)
+            .put("waiting", waiting)
+            .put("cause", cause)
     }
 
     fun all(context: Context): List<Check> {
@@ -60,8 +64,9 @@ object Checks {
         out += dataSaver(context)
         out += exactAlarms(context)
         out += unusedApp(context)
-        out += autostart(context)
-        if (colorOs()) out += nightOptimization(context)
+        val background = Background.judge(context)
+        out += judged("autostart", "Работа без остановок", background.steady)
+        if (colorOs()) out += judged("night", "Работа ночью", background.night)
         out += service(context)
         out += server()
         return out
@@ -157,38 +162,11 @@ object Checks {
         )
     }
 
-    private fun autostart(context: Context): Check {
-        val stopped = Exits.forceStoppedAt(context)
-        val frozen = Exits.frozenAt(context)
-        val survived = Exits.survivedAt(context)
-        val passed = SelfStart.passedAt(context)
-        val failed = SelfStart.failedAt(context)
-        val good = maxOf(survived, passed)
-        val bad = maxOf(stopped, frozen, failed)
-        val (state, detail) = when {
-            good > bad && good == passed -> OK to "работает: проверено ${time(passed)} — Focus закрылся и сам запустился снова"
-            good > bad -> OK to "работает: ${time(survived)} телефон остановил Focus, и он сам продолжил сбор"
-            bad > 0L && bad == failed -> MISSING to "не работает: проверка ${time(SelfStart.testedAt(context))} — Focus закрылся и сам не запустился. Включи «Автозапуск» в настройках приложения и проверь снова"
-            bad > 0L && bad == frozen -> MISSING to "не работает: с ${time(frozen)} до ${time(Exits.frozenUntil(context))} телефон не давал Focus работать в фоне, сбор стоял. Включи «Автозапуск» и «Разрешить фоновую активность» и нажми «Проверить»"
-            bad > 0L -> MISSING to "не работает: ${time(stopped)} телефон остановил Focus и не давал ему запуститься, пока его не открыли. Включи «Автозапуск» и нажми «Проверить»"
-            else -> UNKNOWN to "не проверен: Android не сообщает эту настройку. Включи «Автозапуск» и нажми «Проверить» — Focus закроется и должен сам запуститься через полминуты"
-        }
-        return Check("autostart", "Автозапуск", state, detail, "Открыть", true)
-    }
+    private fun judged(id: String, title: String, verdict: Background.Verdict): Check =
+        Check(id, title, verdict.state, verdict.detail, "Открыть", true, verdict.waiting, verdict.cause)
 
     private fun colorOs(): Boolean =
         listOf("oneplus", "oppo", "realme").any { it == (Build.MANUFACTURER ?: "").lowercase(Locale.ROOT) }
-
-    private fun nightOptimization(context: Context): Check {
-        val passed = Night.passedAt(context)
-        val failed = Night.failedAt(context)
-        val (state, detail) = when {
-            passed > failed -> OK to "работает: ночь до ${time(passed)} прошла без остановок сбора"
-            failed > 0L -> MISSING to "не работает: ночью ${time(failed)} телефон остановил сбор. Выключи «Оптимизация в режиме сна» в дополнительных настройках батареи"
-            else -> UNKNOWN to "не проверена: Android не сообщает эту настройку, Focus проверит её сам этой ночью"
-        }
-        return Check("night", "Ночная оптимизация батареи", state, detail, "Открыть", true)
-    }
 
     private fun service(context: Context): Check {
         val prefs = context.getSharedPreferences(SamplerService.PREFS, Context.MODE_PRIVATE)
@@ -197,6 +175,8 @@ object Checks {
         val ago = System.currentTimeMillis() - last
         val (state, detail) = when {
             !on -> MISSING to "сбор выключен"
+            ago > SILENT_AFTER_MS && SamplerService.justResumed() ->
+                OK to if (last == 0L) "идёт первый замер" else "последний замер ${time(last)}, новый уже идёт"
             last == 0L -> MISSING to "замеров ещё не было"
             ago > SILENT_AFTER_MS -> MISSING to "последний замер ${time(last)} — фоновый сбор остановлен системой"
             else -> OK to "последний замер ${time(last)} (${prefs.getString(SamplerService.LAST_TRIGGER, "") ?: ""})" +

@@ -51,6 +51,8 @@ export interface Check {
   detail: string
   action: string
   required: boolean
+  waiting?: boolean
+  cause?: string
 }
 
 export interface Delivery {
@@ -82,7 +84,6 @@ interface BridgeApi {
   shareLog(): void
   openCheck(id: string): void
   sampleNow(): void
-  testAutostart(): void
   save(url: string, token: string, chat: string): void
   turnOff(): void
   setOption(name: string, value: boolean): void
@@ -210,6 +211,5 @@ export const bridge = {
   openAppDetails: () => window.Bridge?.openAppDetails(),
   openBattery: () => window.Bridge?.openBattery(),
   openCheck: (id: string) => window.Bridge?.openCheck(id),
-  testAutostart: () => window.Bridge?.testAutostart(),
   shareLog: () => window.Bridge?.shareLog(),
 }

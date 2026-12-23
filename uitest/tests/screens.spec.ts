@@ -10,6 +10,7 @@ const PHONES = [
 const HOME_STATES: ScenarioName[] = [
   'healthy',
   'unverified',
+  'settingsSeen',
   'autostartOff',
   'nightOff',
   'collectionStopped',
@@ -22,7 +23,7 @@ const HOME_STATES: ScenarioName[] = [
 ]
 
 const PAGE_STATES: Array<[View, ScenarioName[]]> = [
-  ['permissions', ['healthy', 'unverified', 'autostartOff', 'nightOff', 'collectionStopped', 'missingPermissions', 'manyProblems', 'longApplicationNames']],
+  ['permissions', ['healthy', 'unverified', 'settingsSeen', 'autostartOff', 'nightOff', 'collectionStopped', 'missingPermissions', 'manyProblems', 'longApplicationNames']],
   ['delivery', ['healthy', 'deliveryError', 'noAddress']],
   ['log', ['healthy', 'emptyDay']],
   ['stats', ['healthy', 'emptyDay', 'longApplicationNames']],
@@ -61,15 +62,8 @@ for (const phone of PHONES) {
       await shot(page, 'state-healthy-log-problems', true)
     })
 
-    test('dialogs: autostart check and turning off', async ({ page }) => {
+    test('dialogs: turning off', async ({ page }) => {
       await launch(page, 'autostartOff')
-      await visit(page, 'permissions')
-      await page.getByTestId('autostart-test').first().scrollIntoViewIfNeeded()
-      await page.getByTestId('autostart-test').first().click()
-      await expect(page.getByTestId('autostart-dialog')).toBeVisible()
-      await shot(page, 'state-dialog-autostart')
-      await page.getByTestId('autostart-cancel').click()
-      await page.getByTestId('back').last().click()
       await visit(page, 'app')
       await page.getByTestId('turn-off').click()
       await expect(page.getByTestId('turn-off-dialog')).toBeVisible()

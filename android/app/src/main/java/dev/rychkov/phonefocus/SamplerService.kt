@@ -17,6 +17,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.Process
+import android.os.SystemClock
 import focus.Focus
 import org.json.JSONArray
 import org.json.JSONObject
@@ -124,6 +125,7 @@ class SamplerService : Service() {
         private const val BUSY_WAIT_MS = 12L * 1000
         private const val BUSY_POLL_MS = 100L
         private const val STUCK_MS = 5L * 60 * 1000
+        private const val FIRST_CYCLE_MS = 60L * 1000
 
         @Volatile
         var running = false
@@ -132,6 +134,9 @@ class SamplerService : Service() {
         var onCycleEnd: (() -> Unit)? = null
 
         private val busySince = AtomicLong(0L)
+
+        fun justResumed(): Boolean =
+            running && (busySince.get() != 0L || SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime() < FIRST_CYCLE_MS)
 
         fun cycleAsync(context: Context, trigger: String) {
             val app = context.applicationContext
@@ -180,6 +185,7 @@ class SamplerService : Service() {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             try {
                 configure(context)
+                Exits.noteSteady(context, started, prefs.getLong(LAST_SAMPLE, 0L))
                 Night.note(context, started, Exits.noteGap(context, started))
                 prefs.edit().putLong(LAST_SAMPLE, started).apply()
                 Exits.noteSurvival(context, started)
@@ -343,6 +349,8 @@ class SamplerService : Service() {
         fun configure(context: Context) {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             runCatching {
+                val zone = TimeZone.getDefault()
+                Focus.setTimeZone(zone.id, zone.getOffset(System.currentTimeMillis()) / 1000L)
                 Focus.configure(
                     prefs.getString("url", "") ?: "",
                     prefs.getString("token", "") ?: "",

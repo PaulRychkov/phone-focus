@@ -14,13 +14,24 @@ const PHONE_SETTINGS = new Set(['autostart', 'night'])
 
 const BACKGROUND_CHECKS = new Set(['autostart', 'night', 'battery', 'background', 'data', 'alarms', 'unused'])
 
-const FEMININE = new Set(['night'])
+const PHONE_WORDS: Record<Check['state'], string> = {
+  ok: 'Работает',
+  missing: 'Прерывалась',
+  warn: 'Прерывалась',
+  unknown: 'Не проверена',
+}
+
+const DATA_NOTES = new Set(['health_sleep_data', 'health_workout_data', 'health_body_data', 'health_data', 'band_sync'])
 
 export function checkKind(check: Check): CheckKind {
   if (PHONE_SETTINGS.has(check.id)) return 'phone'
   if (QUIET_WHEN_OK.has(check.id)) return 'data'
   return 'permission'
 }
+
+export const isPhoneSetting = (check: Check): boolean => PHONE_SETTINGS.has(check.id)
+
+export const isDataNote = (check: Check): boolean => DATA_NOTES.has(check.id)
 
 export function checkGroup(check: Check): CheckGroup {
   if (BACKGROUND_CHECKS.has(check.id)) return 'background'
@@ -41,11 +52,7 @@ const RUNNING_WORDS: Record<string, [string, string, string]> = {
 
 export function statusWord(check: Check): string {
   const kind = checkKind(check)
-  if (kind === 'phone') {
-    if (check.state === 'ok') return 'Работает'
-    if (check.state === 'unknown') return FEMININE.has(check.id) ? 'Не проверена' : 'Не проверен'
-    return 'Не работает'
-  }
+  if (kind === 'phone') return check.waiting ? 'Проверяется' : PHONE_WORDS[check.state]
   if (kind === 'data') {
     const words = RUNNING_WORDS[check.id] ?? ['Есть данные', 'Нет данных', 'Нет данных']
     return check.state === 'ok' ? words[0] : check.state === 'warn' ? words[2] : words[1]
@@ -68,12 +75,21 @@ export function explanation(check: Check, delivery: Delivery | null): string {
 
 export interface GroupCount {
   done: number
+  waiting: number
   total: number
 }
 
 export function groupCount(checks: Check[], group: CheckGroup): GroupCount {
   const members = checks.filter((check) => checkGroup(check) === group)
-  return { done: members.filter((check) => check.state === 'ok').length, total: members.length }
+  return {
+    done: members.filter((check) => check.state === 'ok').length,
+    waiting: members.filter((check) => check.waiting).length,
+    total: members.length,
+  }
+}
+
+export function groupCountText({ done, waiting, total }: GroupCount): string {
+  return waiting > 0 ? `${done} из ${total}, проверяется ${waiting}` : `${done} из ${total}`
 }
 
 export function queueText(pending: number): string {

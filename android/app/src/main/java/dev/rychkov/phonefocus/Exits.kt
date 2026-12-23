@@ -19,6 +19,8 @@ import java.util.Locale
 object Exits {
     private const val SEEN = "exit_seen_ms"
     private const val FORCED = "force_stopped_ms"
+    private const val FORCED_UNTIL = "force_stopped_until_ms"
+    private const val STEADY = "steady_from_ms"
     private const val CLOSED = "task_closed_ms"
     private const val OPENED = "opened_ms"
     private const val SURVIVED = "close_survived_ms"
@@ -27,7 +29,7 @@ object Exits {
     private const val SURVIVAL_MS = 30L * 60 * 1000
     private const val FROZEN = "frozen_from_ms"
     private const val FROZEN_UNTIL = "frozen_until_ms"
-    const val FROZEN_GAP_MS = 25L * 60 * 1000
+    const val FROZEN_GAP_MS = 60L * 60 * 1000
     private const val LAST_CYCLE_ELAPSED = "last_cycle_elapsed_ms"
     private const val HELD_DOWN_MS = 20L * 60 * 1000
 
@@ -57,11 +59,13 @@ object Exits {
                     Focus.log("warn", "exit", "${moment(last.timestamp)} телефон остановил приложение, оно вернулось само")
                 }
                 Comeback.OPENED -> {
-                    edit.putLong(FORCED, last.timestamp)
-                    Night.noteStop(context, last.timestamp)
+                    val until = System.currentTimeMillis()
+                    edit.putLong(FORCED, last.timestamp).putLong(FORCED_UNTIL, until).putLong(STEADY, until)
+                    Recents.noteStop(context, last.timestamp)
+                    if (!Recents.stoppedByCleanup(context)) Night.noteStop(context, last.timestamp)
                     Focus.log(
                         "error", "exit",
-                        "${moment(last.timestamp)} телефон остановил приложение и не давал ему запуститься ${downtime(System.currentTimeMillis() - last.timestamp)}, пока его не открыли",
+                        "${moment(last.timestamp)} телефон остановил приложение${if (Recents.stoppedByCleanup(context)) ", похоже, при очистке недавних приложений," else ""} и не давал ему запуститься ${downtime(System.currentTimeMillis() - last.timestamp)}, пока его не открыли",
                     )
                 }
                 Comeback.NOT_STOPPED -> Unit
@@ -102,11 +106,20 @@ object Exits {
         return gap
     }
 
+    fun noteSteady(context: Context, now: Long, previousSample: Long) {
+        val steady = now - previousSample in 0 until FROZEN_GAP_MS && steadyFrom(context) in 1..now
+        if (!steady) prefs(context).edit().putLong(STEADY, now).apply()
+    }
+
+    fun steadyFrom(context: Context): Long = prefs(context).getLong(STEADY, 0L)
+
     fun frozenAt(context: Context): Long = prefs(context).getLong(FROZEN, 0L)
 
     fun frozenUntil(context: Context): Long = prefs(context).getLong(FROZEN_UNTIL, 0L)
 
     fun forceStoppedAt(context: Context): Long = prefs(context).getLong(FORCED, 0L)
+
+    fun forceStoppedUntil(context: Context): Long = prefs(context).getLong(FORCED_UNTIL, 0L)
 
     fun survivedAt(context: Context): Long = prefs(context).getLong(SURVIVED, 0L)
 
@@ -138,11 +151,11 @@ object Exits {
         val start = context.getSystemService(ActivityManager::class.java)
             .getHistoricalProcessStartReasons(1)
             .firstOrNull() ?: return Comeback.NOT_STOPPED
-        val opened = start.reason in openedByPerson
-        if (start.wasForceStopped()) return if (opened) Comeback.OPENED else Comeback.BY_ITSELF
+        val byItself = start.reason !in openedByPerson && Background.updatedAt(context) < exit.timestamp
+        if (start.wasForceStopped()) return if (byItself) Comeback.BY_ITSELF else Comeback.OPENED
         if (!Lifecycle.on(context) || !stoppedBySystem(exit)) return Comeback.NOT_STOPPED
         return when {
-            !opened -> Comeback.BY_ITSELF
+            byItself -> Comeback.BY_ITSELF
             System.currentTimeMillis() - exit.timestamp > HELD_DOWN_MS -> Comeback.OPENED
             else -> Comeback.NOT_STOPPED
         }

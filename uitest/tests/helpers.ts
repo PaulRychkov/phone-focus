@@ -152,3 +152,6 @@ export async function setTextScale(page: Page, percent: number): Promise<void> {
   }, percent)
   await settle(page)
 }
+
+export const redMarks = (page: Page): Promise<number> =>
+  page.evaluate(() => Array.from(document.querySelectorAll('*')).filter((node) => getComputedStyle(node).backgroundColor === 'rgb(239, 68, 68)').length)

@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { calls, slowBridge } from './fakeBridge'
 import { healthy } from './fixtures'
-import { launch, shot, VIEW_TITLES } from './helpers'
+import { launch, redMarks, shot, VIEW_TITLES } from './helpers'
 
 test('everything works: one sentence, three facts with times, nothing to fix', async ({ page }) => {
   await launch(page, 'healthy')
@@ -59,39 +59,59 @@ test('while a measurement runs the rest of the app keeps answering taps', async 
   await expect(page.getByTestId('log-entry').first()).toBeVisible()
 })
 
+test('the settings were opened after the last stop: nothing is red, nothing to fix, the screen says when the answer comes', async ({ page }) => {
+  await launch(page, 'settingsSeen')
+  await expect(page.getByTestId('status')).toHaveText('Сбор идёт')
+  await expect(page.getByTestId('summary')).toHaveText('Исправлять нечего. Работу в фоне Focus проверяет сам.')
+  await expect(page.getByTestId('fix')).toHaveCount(0)
+  await expect(page.getByTestId('more-fixes')).toHaveCount(0)
+  await expect(page.getByTestId('fact-background-word')).toHaveText('Проверяется')
+  await expect(page.getByTestId('fact-background')).toContainText('С 15 декабря, 13:40 сбор идёт без остановок, ответ будет к 15 декабря, 19:40')
+  await expect(page.getByTestId('open-permissions')).toContainText('Проверяется')
+  expect(await redMarks(page)).toBe(0)
+  await shot(page, 'home-settings-seen')
+})
+
 test('autostart and night not checked yet: the screen does not say everything works and leads to the phone page of Focus', async ({ page }) => {
   await launch(page, 'unverified')
-  await expect(page.getByTestId('status')).toHaveText('Автозапуск не проверен')
+  await expect(page.getByTestId('status')).toHaveText('Разрешите Focus работать в фоне')
   await expect(page.getByTestId('status')).not.toHaveText('Всё работает')
   await expect(page.getByTestId('fact-collect-word')).toHaveText('Идёт')
   await expect(page.getByTestId('fact-background-word')).toHaveText('Не проверена')
-  await expect(page.getByTestId('fact-background')).toContainText('Не проверено: автозапуск, ночная оптимизация')
+  await expect(page.getByTestId('fact-background')).toContainText('Не проверено: работа без остановок, работа ночью')
   await expect(page.getByTestId('fix-steps')).toContainText('Приложения → Focus → Использование батареи')
   await expect(page.getByTestId('fix-steps')).toContainText('Включите «Автозапуск» и «Разрешить фоновую активность»')
   await expect(page.getByTestId('more-fixes')).toContainText('Ещё 1 пункт')
   await shot(page, 'home-unverified')
   await page.getByTestId('fix-action').click()
   expect(await calls(page)).toContainEqual(['openCheck', 'background'])
-  await page.getByTestId('fix-verify').click()
-  await expect(page.getByTestId('autostart-dialog')).toBeVisible()
-  await page.getByTestId('autostart-confirm').click()
-  expect(await calls(page)).toContainEqual(['testAutostart'])
 })
 
 test('autostart that the phone stopped: one sentence about what happened, one button to the page where it is switched on', async ({ page }) => {
   await launch(page, 'autostartOff')
-  await expect(page.getByTestId('status')).toHaveText('Автозапуск не работает')
-  await expect(page.getByTestId('summary')).toContainText('15 декабря, 11:06 телефон остановил Focus')
-  await expect(page.getByTestId('fact-background-word')).toHaveText('Не работает')
+  await expect(page.getByTestId('status')).toHaveText('Телефон останавливал Focus')
+  await expect(page.getByTestId('summary')).toContainText('15 декабря, 11:06 телефон остановил Focus, сбор стоял до 15 декабря, 13:30')
+  await expect(page.getByTestId('fact-background-word')).toHaveText('Прерывалась')
   await expect(page.getByTestId('fix-action')).toHaveText('Открыть настройки Focus')
   await shot(page, 'home-autostart-off')
   await page.getByTestId('fix-action').click()
   expect(await calls(page)).toContainEqual(['openCheck', 'background'])
 })
 
+test('a stop by clearing the recent apps: the settings are not blamed, the steps name the lock and the answer is one tap', async ({ page }) => {
+  await launch(page, 'cleanedUp')
+  await expect(page.getByTestId('status')).toHaveText('Телефон останавливал Focus')
+  await expect(page.getByTestId('summary')).toContainText('похоже, при очистке недавних приложений')
+  await expect(page.getByTestId('fix')).not.toContainText('Автозапуск')
+  await expect(page.getByTestId('fix-steps')).toContainText('В меню карточки выберите замок')
+  await shot(page, 'home-cleaned-up')
+  await page.getByTestId('fix-action').click()
+  expect(await calls(page)).toContainEqual(['openCheck', 'recents_lock'])
+})
+
 test('night optimization that stopped collection: the button leads to the battery settings', async ({ page }) => {
   await launch(page, 'nightOff')
-  await expect(page.getByTestId('status')).toHaveText('Ночью сбор останавливается')
+  await expect(page.getByTestId('status')).toHaveText('Ночью сбор прерывался')
   await expect(page.getByTestId('summary')).toContainText('15 декабря, 03:10 телефон остановил сбор')
   await expect(page.getByTestId('fix-steps')).toContainText('Оптимизация в режиме сна')
   await expect(page.getByTestId('fix-action')).toHaveText('Открыть настройки батареи')
