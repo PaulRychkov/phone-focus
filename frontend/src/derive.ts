@@ -6,13 +6,15 @@ import type { Tone } from './ui'
 
 export type CheckKind = 'permission' | 'phone' | 'data'
 
-export type CheckGroup = 'background' | 'access' | 'running'
+export type CheckGroup = 'background' | 'access' | 'running' | 'note'
 
 const QUIET_WHEN_OK = new Set(['service', 'server', 'health_sleep_data', 'health_workout_data', 'health_body_data', 'health_data', 'band_sync'])
 
 const PHONE_SETTINGS = new Set(['autostart', 'night'])
 
 const BACKGROUND_CHECKS = new Set(['autostart', 'night', 'battery', 'background', 'data', 'alarms', 'unused'])
+
+const OPTIONAL_EXTRAS = new Set(['widget'])
 
 const PHONE_WORDS: Record<Check['state'], string> = {
   ok: 'Работает',
@@ -34,7 +36,8 @@ export const isPhoneSetting = (check: Check): boolean => PHONE_SETTINGS.has(chec
 export const isDataNote = (check: Check): boolean => DATA_NOTES.has(check.id)
 
 export function checkGroup(check: Check): CheckGroup {
-  if (BACKGROUND_CHECKS.has(check.id)) return 'background'
+  if (check.id === 'band_fetch' && check.state !== 'ok') return 'note'
+  if (BACKGROUND_CHECKS.has(check.id) || OPTIONAL_EXTRAS.has(check.id)) return 'background'
   if (QUIET_WHEN_OK.has(check.id)) return 'running'
   return 'access'
 }
@@ -51,6 +54,11 @@ const RUNNING_WORDS: Record<string, [string, string, string]> = {
 }
 
 export function statusWord(check: Check): string {
+  if (check.id === 'widget') return check.state === 'ok' ? 'Добавлен' : 'Не добавлен'
+  if (check.id === 'band_fetch') {
+    if (check.state === 'ok') return 'Включено'
+    return check.cause === 'off' ? 'Выключено' : 'Не разрешено'
+  }
   const kind = checkKind(check)
   if (kind === 'phone') return check.waiting ? 'Проверяется' : PHONE_WORDS[check.state]
   if (kind === 'data') {
@@ -80,7 +88,7 @@ export interface GroupCount {
 }
 
 export function groupCount(checks: Check[], group: CheckGroup): GroupCount {
-  const members = checks.filter((check) => checkGroup(check) === group)
+  const members = checks.filter((check) => checkGroup(check) === group && !OPTIONAL_EXTRAS.has(check.id))
   return {
     done: members.filter((check) => check.state === 'ok').length,
     waiting: members.filter((check) => check.waiting).length,
@@ -118,13 +126,16 @@ const TRIGGERS: Record<string, string> = {
   notification: 'по уведомлению',
   stopped: 'при остановке',
   stopping: 'при выключении',
+  send: 'по кнопке «Отправить»',
+  neighbour: 'по просьбе соседнего приложения',
+  widget: 'по нажатию на виджет',
 }
 
 function localize(detail: string): string {
   return detail
     .replace(/(\d{2})\.(\d{2}) (\d{2}:\d{2})/g, (_, day: string, month: string, time: string) => `${Number(day)} ${MONTHS[Number(month) - 1]}, ${time}`)
     .replace(/\((\d{2})\.(\d{2})\)/g, (_, day: string, month: string) => `(${Number(day)} ${MONTHS[Number(month) - 1]})`)
-    .replace(/\((alarm|watchdog|service|restart|media|manual|notification|stopping|stopped)\)/g, (_, trigger: string) => `(${TRIGGERS[trigger]})`)
+    .replace(/\((alarm|watchdog|service|restart|media|manual|notification|stopping|stopped|send|neighbour|widget)\)/g, (_, trigger: string) => `(${TRIGGERS[trigger]})`)
     .replace(/(\d)\.(\d)/g, '$1,$2')
 }
 

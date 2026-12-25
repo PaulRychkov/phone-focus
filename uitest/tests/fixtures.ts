@@ -56,8 +56,16 @@ const baseChecks = (): CheckFixture[] => [
   check('battery', 'Без оптимизации батареи', 'ok', 'приложение не оптимизируется', 'Отключить', true),
   check('background', 'Работа в фоне', 'ok', 'не ограничена', 'Открыть', true),
   check('data', 'Передача данных в фоне', 'ok', 'разрешена', 'Разрешить', true),
-  check('alarms', 'Точные будильники', 'ok', 'замер раз в 10 минут по точному будильнику', 'Разрешить', false),
+  check('alarms', 'Точные будильники', 'ok', 'замер раз в 10 минут по точному будильнику', '', false),
   check('unused', 'Не отзывать разрешения', 'ok', 'система не заберёт разрешения у неоткрываемого приложения', 'Отключить', false),
+  check(
+    'widget',
+    'Виджет на рабочем столе',
+    'unknown',
+    'покажет экранное время и идёт ли сбор; приложения с виджетом OnePlus и OPPO реже закрывают при очистке',
+    'Добавить на экран',
+    false,
+  ),
   check(
     'autostart',
     'Работа без остановок',
@@ -189,12 +197,20 @@ const baseStatus = {
   collectEvents: true,
   collectMedia: true,
   collectHealth: true,
+  collectBand: true,
   healthState: 'available',
   healthGranted: true,
   healthBackground: true,
   eventsCursor: ago(130),
   summary: '',
   pending: 0,
+  diagnostics: {
+    battery_exempt: true,
+    battery_exempt_lost_at: 0,
+    standby_bucket: 'active',
+    app_updated_at: Date.parse('2026-12-14T21:00:00+05:00'),
+    booted_at: Date.parse('2026-12-10T07:30:00+05:00'),
+  },
 }
 
 const baseDelivery = {
@@ -362,7 +378,7 @@ export function autostartOff(): Scenario {
         autostart: {
           state: 'missing',
           detail:
-            'прерывалась: 15.12 11:06 телефон остановил Focus, сбор стоял до 15.12 13:30, пока Focus не открыли. Проверь: Настройки → Приложения → Focus → Использование батареи, «Автозапуск» и «Разрешить фоновую активность» включены',
+            'прерывалась: 15.12 11:06 телефон остановил Focus, сбор стоял до 15.12 13:30, пока Focus не запустили снова. Проверь: Настройки → Приложения → Focus → Использование батареи, «Автозапуск» и «Разрешить фоновую активность» включены',
         },
       },
       unverifiedChecks(),
@@ -396,7 +412,7 @@ export function cleanedUp(): Scenario {
         state: 'missing',
         cause: 'cleanup',
         detail:
-          'прерывалась: 15.12 11:06 телефон остановил Focus, похоже, при очистке недавних приложений, сбор стоял до 15.12 13:30, пока Focus не открыли. Закрепи Focus замком в списке недавних приложений: тогда очистка его не тронет',
+          'прерывалась: 15.12 11:06 телефон остановил Focus, похоже, при очистке недавних приложений, сбор стоял до 15.12 13:30, пока Focus не запустили снова. Закрепи Focus замком в списке недавних приложений: тогда очистка его не тронет',
       },
     }),
   }
@@ -439,7 +455,7 @@ export function collectionStopped(): Scenario {
         autostart: {
           state: 'missing',
           detail:
-            'прерывалась: 15.12 10:30 телефон остановил Focus, сбор стоял до 15.12 14:04, пока Focus не открыли. Проверь: Настройки → Приложения → Focus → Использование батареи, «Автозапуск» и «Разрешить фоновую активность» включены',
+            'прерывалась: 15.12 10:30 телефон остановил Focus, сбор стоял до 15.12 14:04, пока Focus не запустили снова. Проверь: Настройки → Приложения → Focus → Использование батареи, «Автозапуск» и «Разрешить фоновую активность» включены',
         },
       },
       unverifiedChecks(),
@@ -458,8 +474,16 @@ export function noAddress(): Scenario {
   }
 }
 
+export function batteryOnly(): Scenario {
+  return {
+    ...healthy(),
+    checks: withChecks({ battery: { state: 'missing', detail: 'система будет усыплять и выгружать сбор' } }),
+  }
+}
+
 export const scenarios = {
   healthy,
+  batteryOnly,
   unverified,
   settingsSeen,
   autostartOff,

@@ -29,8 +29,8 @@ object BandNudge {
             }
             return
         }
-        if (now - prefs.getLong(NUDGED, 0L) < EVERY_MS || !inUse(context)) return
-        val open = context.packageManager.getLaunchIntentForPackage(HealthSync.BAND_APP) ?: return
+        if (now - prefs.getLong(NUDGED, 0L) < EVERY_MS || !inUse(context) || !BandSync.nudgeDue(context)) return
+        val open = context.packageManager.getLaunchIntentForPackage(BandSync.bandPackage(context) ?: HealthSync.BAND_APP) ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && manager.getNotificationChannel(CHANNEL) == null) {
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL, context.getString(R.string.band_channel_name), NotificationManager.IMPORTANCE_DEFAULT)

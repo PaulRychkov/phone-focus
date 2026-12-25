@@ -231,7 +231,7 @@ object HealthSync {
     }
 
     private fun noteBandWrites(context: Context, written: Sequence<Metadata>) {
-        val latest = written.filter { it.dataOrigin.packageName == BAND_APP }.maxOfOrNull { it.lastModifiedTime.toEpochMilli() } ?: return
+        val latest = written.filter { BandSync.isBandApp(it.dataOrigin.packageName) }.maxOfOrNull { it.lastModifiedTime.toEpochMilli() } ?: return
         val prefs = context.getSharedPreferences(SamplerService.PREFS, Context.MODE_PRIVATE)
         if (latest > prefs.getLong(BAND_WRITTEN, 0L)) prefs.edit().putLong(BAND_WRITTEN, latest).apply()
     }
@@ -440,7 +440,7 @@ object HealthSync {
     }
 
     private fun bandVersion(context: Context): String = runCatching {
-        context.packageManager.getPackageInfo(BAND_APP, 0).versionName ?: ""
+        context.packageManager.getPackageInfo(BandSync.bandPackage(context) ?: BAND_APP, 0).versionName ?: ""
     }.getOrDefault("")
 
     private suspend fun <T : Record> readAll(c: HealthConnectClient, type: KClass<T>, range: TimeRangeFilter): List<T> {

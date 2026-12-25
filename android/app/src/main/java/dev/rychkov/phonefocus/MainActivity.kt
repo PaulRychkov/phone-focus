@@ -1,6 +1,7 @@
 package dev.rychkov.phonefocus
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -16,6 +17,7 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.Toast
 import android.window.OnBackInvokedDispatcher
 import focus.Focus
 import org.json.JSONObject
@@ -56,6 +58,7 @@ class MainActivity : Activity() {
         visible = true
         if (web == null) showPage()
         SamplerService.onCycleEnd = { runOnUiThread { web?.evaluateJavascript("window.cycleDone && window.cycleDone()", null) } }
+        SamplerService.onDelivered = { runOnUiThread { refreshPage() } }
         val app = applicationContext
         thread {
             Exits.opened(app)
@@ -66,6 +69,7 @@ class MainActivity : Activity() {
     override fun onStop() {
         visible = false
         SamplerService.onCycleEnd = null
+        SamplerService.onDelivered = null
         super.onStop()
     }
 
@@ -135,6 +139,8 @@ class MainActivity : Activity() {
         val app = applicationContext
         thread {
             runCatching { Checks.noteChanges(app, Checks.all(app)) }
+            Diagnostics.note(app)
+            FocusWidget.refresh(app)
             runOnUiThread { refreshPage() }
         }
         refreshPage()
@@ -249,12 +255,14 @@ class MainActivity : Activity() {
                 .put("collectEvents", saved.getBoolean(SamplerService.OPT_EVENTS, true))
                 .put("collectMedia", saved.getBoolean(SamplerService.OPT_MEDIA, true))
                 .put("collectHealth", saved.getBoolean(HealthSync.OPTION, true))
+                .put("collectBand", saved.getBoolean(BandSync.OPTION, true))
                 .put("healthState", HealthSync.state(this@MainActivity))
                 .put("healthGranted", HealthSync.dataGranted(healthGranted))
                 .put("healthBackground", HealthSync.backgroundGranted(this@MainActivity, healthGranted))
                 .put("eventsCursor", runCatching { Focus.activityCursor() }.getOrDefault(0L))
                 .put("summary", Focus.summary())
                 .put("pending", Focus.pending())
+                .put("diagnostics", Diagnostics.json(this@MainActivity) { it })
                 .toString()
         }
 
@@ -280,12 +288,17 @@ class MainActivity : Activity() {
                     Lifecycle.turnOn(app)
                     SamplerService.cycleAsync(app, "manual")
                 }
-                "server" -> SamplerService.cycleAsync(app, "manual")
+                "server" -> SamplerService.cycleAsync(app, SamplerService.TRIGGER_SEND)
+                "widget" -> runOnUiThread {
+                    if (!FocusWidget.pin(this@MainActivity)) {
+                        Toast.makeText(app, R.string.widget_add_by_hand, Toast.LENGTH_LONG).show()
+                    }
+                }
                 "recents_lock" -> Recents.noteLocked(app)
                 "health", "health_sleep", "health_exercise", "health_steps", "health_heart", "health_body", "health_background" -> requestHealth()
                 "health_sleep_data" -> runOnUiThread { open(HealthSync.homeIntent()) }
                 "health_data", "health_workout_data", "health_body_data", "band_sync" -> runOnUiThread {
-                    val band = packageManager.getLaunchIntentForPackage(HealthSync.BAND_APP)
+                    val band = packageManager.getLaunchIntentForPackage(BandSync.bandPackage(this@MainActivity) ?: HealthSync.BAND_APP)
                     if (band != null) open(band) else openFirst(HealthSync.settingsIntents(this@MainActivity))
                 }
                 "notifications" -> runOnUiThread {
@@ -320,7 +333,10 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun turnOff() {
             Lifecycle.turnOff(applicationContext) { Process.killProcess(Process.myPid()) }
-            runOnUiThread { finishAndRemoveTask() }
+            runOnUiThread {
+                runCatching { getSystemService(ActivityManager::class.java).appTasks.forEach { it.finishAndRemoveTask() } }
+                if (!isFinishing) finishAndRemoveTask()
+            }
         }
 
         @JavascriptInterface
@@ -329,6 +345,7 @@ class MainActivity : Activity() {
                 "events" -> SamplerService.OPT_EVENTS
                 "media" -> SamplerService.OPT_MEDIA
                 "health" -> HealthSync.OPTION
+                "band" -> BandSync.OPTION
                 else -> return
             }
             prefs().edit().putBoolean(key, value).apply()

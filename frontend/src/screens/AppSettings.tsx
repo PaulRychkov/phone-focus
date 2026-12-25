@@ -11,6 +11,16 @@ const TIPS = [
   'Настройки ColorOS иногда сбрасываются сами, поэтому раз в несколько дней заглядывайте в «Разрешения».',
 ]
 
+const STANDBY: Record<string, string> = {
+  exempted: 'без ограничений',
+  active: 'открыто недавно',
+  working_set: 'используется каждый день',
+  frequent: 'используется часто',
+  rare: 'используется редко',
+  restricted: 'ограничено',
+  never: 'не запускалось',
+}
+
 const cursorText = (ms: number) => (ms ? `Последнее событие: ${formatDate(ms)}.` : 'Лента ещё не отправлялась.')
 
 interface AppSettingsProps {
@@ -22,6 +32,7 @@ interface AppSettingsProps {
 
 export function AppSettings({ data, refresh, open, askTurnOff }: AppSettingsProps) {
   const { status } = data
+  const facts = status.diagnostics
   const collect = (name: CollectOption, value: boolean) => {
     bridge.setOption(name, value)
     refresh()
@@ -43,9 +54,30 @@ export function AppSettings({ data, refresh, open, askTurnOff }: AppSettingsProp
         <Row
           leading={<StateIcon tone={status.on ? 'ok' : 'bad'} />}
           title={status.on ? 'Сбор идёт всегда' : 'Сбор выключен'}
-          secondary={status.on ? 'Закрытие окна и смахивание его не останавливают.' : 'Откройте Focus заново, чтобы включить сбор.'}
+          secondary={status.on ? 'Закрытие окна и смахивание сбор не выключают.' : 'Откройте Focus заново, чтобы включить сбор.'}
         />
         <Row title="Версия" value={status.version ?? '—'} />
+        {facts?.last_exit && (
+          <Row
+            title="Последняя остановка"
+            secondary={`${formatDate(facts.last_exit.at)}: ${facts.last_exit.meaning}.`}
+            data-testid="last-exit"
+          />
+        )}
+        {facts && facts.battery_exempt_lost_at > 0 && (
+          <Row
+            title="Исключение из экономии батареи пропадало"
+            secondary={`Замечено ${formatDate(facts.battery_exempt_lost_at)}. ${facts.battery_exempt ? 'Сейчас снова выдано.' : 'Сейчас не выдано.'}`}
+            data-testid="battery-lost"
+          />
+        )}
+        {facts && STANDBY[facts.standby_bucket] && (
+          <Row title="Режим ожидания" value={STANDBY[facts.standby_bucket]} data-testid="standby" />
+        )}
+        {facts && facts.app_updated_at > 0 && (
+          <Row title="Приложение обновлено" value={formatDate(facts.app_updated_at)} data-testid="updated-at" />
+        )}
+        {facts && facts.booted_at > 0 && <Row title="Телефон включён" value={formatDate(facts.booted_at)} data-testid="booted-at" />}
       </Section>
 
       <Section title="Что собирать">
@@ -86,6 +118,13 @@ export function AppSettings({ data, refresh, open, askTurnOff }: AppSettingsProp
             веса и роста.
           </Notice>
         )}
+        {status.collectHealth &&
+          toggle(
+            'band',
+            'Забирать с браслета самому',
+            status.collectBand,
+            'Пока экран выключен, Focus открывает Mi Fitness. Нужно разрешение «Поверх других приложений».',
+          )}
       </Section>
 
       <Section title="Если сбор останавливается">

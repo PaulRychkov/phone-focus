@@ -2,14 +2,24 @@ package publish
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"sync"
+	"time"
 )
 
-const maxOutboxFiles = 2000
+var (
+	maxOutboxFiles = 6000
+	flushBudget    = 3 * time.Minute
+)
+
+var (
+	ErrBusy = errors.New("очередь уже отправляется")
+	ErrMore = errors.New("в очереди ещё есть пакеты")
+)
 
 type Outbox struct {
 	dir     string
@@ -21,6 +31,10 @@ func NewOutbox(dir string) (*Outbox, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, fmt.Errorf("создание каталога очереди: %w", err)
 	}
+	unfinished, _ := filepath.Glob(filepath.Join(dir, "*.tmp"))
+	for _, path := range unfinished {
+		_ = os.Remove(path)
+	}
 	return &Outbox{dir: dir}, nil
 }
 
@@ -28,7 +42,11 @@ func (o *Outbox) Enqueue(seq int64, id string, payload []byte) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	name := fmt.Sprintf("%020d-%s.json", seq, id)
-	if err := os.WriteFile(filepath.Join(o.dir, name), payload, 0o644); err != nil {
+	path := filepath.Join(o.dir, name)
+	if err := os.WriteFile(path+".tmp", payload, 0o644); err != nil {
+		return fmt.Errorf("запись в очередь: %w", err)
+	}
+	if err := os.Rename(path+".tmp", path); err != nil {
 		return fmt.Errorf("запись в очередь: %w", err)
 	}
 	o.trim()
@@ -49,14 +67,17 @@ type Delivery struct {
 	Dropped bool
 }
 
-// Flush sends the queue oldest first. It stops at the first error the bot may get over (network,
-// token, 5xx) and keeps that payload; a payload the bot rejected for good is dropped and the rest
-// still go. report, when set, gets every attempt.
 func (o *Outbox) Flush(send func([]byte) error, report func(Delivery)) (int, error) {
-	o.sending.Lock()
+	if !o.sending.TryLock() {
+		return 0, ErrBusy
+	}
 	defer o.sending.Unlock()
 	sent := 0
+	started := time.Now()
 	for _, name := range o.queued() {
+		if time.Since(started) > flushBudget {
+			return sent, ErrMore
+		}
 		path := filepath.Join(o.dir, name)
 		payload, err := os.ReadFile(path)
 		if err != nil {
@@ -120,10 +141,21 @@ func (o *Outbox) files() []string {
 
 func (o *Outbox) trim() {
 	names := o.files()
-	if len(names) <= maxOutboxFiles {
-		return
+	excess := len(names) - maxOutboxFiles
+	var events []string
+	for _, name := range names {
+		if excess <= 0 {
+			return
+		}
+		path := filepath.Join(o.dir, name)
+		if payload, err := os.ReadFile(path); err == nil && PayloadType(payload) != TypeUsage {
+			events = append(events, name)
+			continue
+		}
+		_ = os.Remove(path)
+		excess--
 	}
-	for _, name := range names[:len(names)-maxOutboxFiles] {
+	for _, name := range events[:max(excess, 0)] {
 		_ = os.Remove(filepath.Join(o.dir, name))
 	}
 }

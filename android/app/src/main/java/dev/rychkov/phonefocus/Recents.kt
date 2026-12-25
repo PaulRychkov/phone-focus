@@ -22,8 +22,8 @@ object Recents {
         Focus.log("info", "perm", "карточка Focus закреплена в недавних приложениях, со слов владельца телефона")
     }
 
-    fun noteStop(context: Context, at: Long) {
-        val cleaned = runCatching { launcherWasInFront(context, at) }.getOrDefault(false)
+    fun noteStop(context: Context, at: Long, swiped: Boolean) {
+        val cleaned = swiped || runCatching { launcherWasInFront(context, at) }.getOrDefault(false)
         prefs(context).edit().putBoolean(BY_CLEANUP, cleaned).apply()
     }
 

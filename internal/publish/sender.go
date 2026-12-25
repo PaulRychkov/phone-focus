@@ -5,12 +5,37 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
 const ingestPath = "/ingest/v1/phone-usage"
+
+var (
+	connectTimeout = 20 * time.Second
+	answerTimeout  = 60 * time.Second
+	requestTimeout = 2 * time.Minute
+)
+
+var transports sync.Map
+
+type limits struct{ connect, answer time.Duration }
+
+func transport() *http.Transport {
+	key := limits{connectTimeout, answerTimeout}
+	if found, ok := transports.Load(key); ok {
+		return found.(*http.Transport)
+	}
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DialContext = (&net.Dialer{Timeout: key.connect, KeepAlive: 30 * time.Second}).DialContext
+	t.TLSHandshakeTimeout = key.connect
+	t.ResponseHeaderTimeout = key.answer
+	found, _ := transports.LoadOrStore(key, t)
+	return found.(*http.Transport)
+}
 
 type Sender struct {
 	baseURL string
@@ -22,7 +47,7 @@ func NewSender(baseURL, token string) *Sender {
 	return &Sender{
 		baseURL: normalizeURL(baseURL),
 		token:   strings.TrimSpace(token),
-		client:  &http.Client{Timeout: 20 * time.Second},
+		client:  &http.Client{Timeout: requestTimeout, Transport: transport()},
 	}
 }
 

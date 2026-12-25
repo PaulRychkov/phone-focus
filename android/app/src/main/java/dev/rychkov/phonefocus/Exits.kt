@@ -8,6 +8,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Process
 import android.os.SystemClock
+import android.provider.Settings
 import focus.Focus
 import org.json.JSONArray
 import org.json.JSONObject
@@ -33,7 +34,19 @@ object Exits {
     private const val LAST_CYCLE_ELAPSED = "last_cycle_elapsed_ms"
     private const val HELD_DOWN_MS = 20L * 60 * 1000
 
+    private const val SWIPED = 40
+    private const val BOOT_SEEN = "boot_count_seen"
+
     private enum class Comeback { NOT_STOPPED, BY_ITSELF, OPENED }
+
+    class Stop(val at: Long, val kind: String, val code: Int, val meaning: String, val text: String)
+
+    private class Meaning(val kind: String, val code: Int, val text: String)
+
+    private class Judged(val at: Long, val swiped: Boolean, val survivedBefore: Long)
+
+    @Volatile
+    private var broughtBack: Judged? = null
 
     @TargetApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
     private val openedByPerson = setOf(
@@ -55,13 +68,14 @@ object Exits {
             val edit = saved.edit().putLong(SEEN, last.timestamp)
             when (comeback(context, last)) {
                 Comeback.BY_ITSELF -> {
+                    broughtBack = Judged(last.timestamp, swiped(last), saved.getLong(SURVIVED, 0L))
                     edit.putLong(SURVIVED, last.timestamp)
-                    Focus.log("warn", "exit", "${moment(last.timestamp)} телефон остановил приложение, оно вернулось само")
+                    Focus.log("warn", "exit", "${moment(last.timestamp)} телефон остановил приложение, оно снова запустилось")
                 }
                 Comeback.OPENED -> {
                     val until = System.currentTimeMillis()
                     edit.putLong(FORCED, last.timestamp).putLong(FORCED_UNTIL, until).putLong(STEADY, until)
-                    Recents.noteStop(context, last.timestamp)
+                    Recents.noteStop(context, last.timestamp, swiped(last))
                     if (!Recents.stoppedByCleanup(context)) Night.noteStop(context, last.timestamp)
                     Focus.log(
                         "error", "exit",
@@ -72,6 +86,37 @@ object Exits {
             }
             edit.apply()
         }
+    }
+
+    fun wokenBy(context: Context, how: String) {
+        val judged = broughtBack ?: return
+        broughtBack = null
+        runCatching {
+            val now = System.currentTimeMillis()
+            val edit = prefs(context).edit().putLong(SURVIVED, judged.survivedBefore)
+            val rebooted = prefs(context).getInt(BOOT_SEEN, -1).let { it >= 0 && it != bootCount(context) }
+            if (rebooted) {
+                Focus.log("info", "exit", "после перезагрузки телефона сбор $how")
+            } else if (now - judged.at > HELD_DOWN_MS) {
+                edit.putLong(FORCED, judged.at).putLong(FORCED_UNTIL, now).putLong(STEADY, now)
+                Recents.noteStop(context, judged.at, judged.swiped)
+                if (!Recents.stoppedByCleanup(context)) Night.noteStop(context, judged.at)
+                Focus.log("error", "exit", "${moment(judged.at)} телефон остановил приложение, и оно стояло ${downtime(now - judged.at)}, пока его не $how")
+            } else {
+                Focus.log("warn", "exit", "${moment(judged.at)} телефон остановил приложение, ${after(now - judged.at)} его $how")
+            }
+            edit.apply()
+        }
+    }
+
+    fun lastStop(context: Context): Stop? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return runCatching {
+            records(context).firstOrNull()?.let { exit ->
+                val found = meaning(exit.description)
+                Stop(exit.timestamp, found?.kind ?: "", found?.code ?: 0, found?.text ?: reason(exit.reason), text(exit))
+            }
+        }.getOrNull()
     }
 
     fun opened(context: Context) {
@@ -108,8 +153,13 @@ object Exits {
 
     fun noteSteady(context: Context, now: Long, previousSample: Long) {
         val steady = now - previousSample in 0 until FROZEN_GAP_MS && steadyFrom(context) in 1..now
-        if (!steady) prefs(context).edit().putLong(STEADY, now).apply()
+        val edit = prefs(context).edit().putInt(BOOT_SEEN, bootCount(context))
+        if (!steady) edit.putLong(STEADY, now)
+        edit.apply()
     }
+
+    private fun bootCount(context: Context): Int =
+        Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)
 
     fun steadyFrom(context: Context): Long = prefs(context).getLong(STEADY, 0L)
 
@@ -128,13 +178,13 @@ object Exits {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return out
         runCatching {
             for (exit in records(context).take(KEPT)) {
-                out.put(
-                    JSONObject()
-                        .put("at", Instant.ofEpochMilli(exit.timestamp).toString())
-                        .put("reason", reason(exit.reason))
-                        .put("text", text(exit))
-                        .put("importance", exit.importance),
-                )
+                val entry = JSONObject()
+                    .put("at", Instant.ofEpochMilli(exit.timestamp).toString())
+                    .put("reason", reason(exit.reason))
+                    .put("text", text(exit))
+                    .put("importance", exit.importance)
+                meaning(exit.description)?.let { entry.put("kind", it.kind).put("code", it.code) }
+                out.put(entry)
             }
         }
         return out
@@ -176,12 +226,29 @@ object Exits {
         return if (minutes < 60) "$minutes мин" else "${minutes / 60} ч ${minutes % 60} мин"
     }
 
+    private fun after(ms: Long): String = if (ms < 60000) "сразу" else "через ${downtime(ms)}"
+
+    private fun meaning(description: String?): Meaning? {
+        if (description.isNullOrBlank()) return null
+        return runCatching {
+            val found = JSONObject(Focus.exitMeaning(description))
+            Meaning(found.getString("kind"), found.getInt("code"), found.getString("text"))
+        }.getOrNull()
+    }
+
     @TargetApi(Build.VERSION_CODES.R)
-    private fun text(exit: ApplicationExitInfo): String =
-        listOf(reason(exit.reason), exit.description?.trim().orEmpty())
+    private fun swiped(exit: ApplicationExitInfo): Boolean = meaning(exit.description)?.code == SWIPED
+
+    @TargetApi(Build.VERSION_CODES.R)
+    private fun text(exit: ApplicationExitInfo): String {
+        val description = exit.description?.trim().orEmpty()
+        val found = meaning(description)
+        val head = if (found == null) reason(exit.reason) else "${reason(exit.reason)}: ${found.text}"
+        return listOf(head, description)
             .filter { it.isNotEmpty() }
             .joinToString(", ")
             .take(TEXT_LIMIT)
+    }
 
     private fun reason(code: Int): String = when (code) {
         ApplicationExitInfo.REASON_EXIT_SELF -> "вышло само"

@@ -29,7 +29,7 @@ object Checks {
     private const val STATES = "check_states"
     private const val SILENT_AFTER_MS = Exits.FROZEN_GAP_MS
 
-    private val runtimeIds = setOf("service", "server")
+    private val runtimeIds = setOf("service", "server", "widget")
 
     class Check(
         val id: String,
@@ -59,11 +59,13 @@ object Checks {
         out += notifications(context)
         if (prefs.getBoolean(SamplerService.OPT_MEDIA, true)) out += listener(context)
         if (HealthSync.enabled(context)) out += HealthSync.checks(context)
+        if (HealthSync.enabled(context)) BandSync.check(context)?.let { out += it }
         out += battery(context)
         out += backgroundRestriction(context)
         out += dataSaver(context)
         out += exactAlarms(context)
         out += unusedApp(context)
+        out += widget(context)
         val background = Background.judge(context)
         out += judged("autostart", "Работа без остановок", background.steady)
         if (colorOs()) out += judged("night", "Работа ночью", background.night)
@@ -145,7 +147,18 @@ object Checks {
         return Check(
             "alarms", "Точные будильники", if (ok) OK else WARN,
             if (ok) "замер раз в 10 минут по точному будильнику" else "замеры будут сдвигаться, ночью — реже",
-            "Разрешить", false,
+            if (ok || Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) "" else "Разрешить", false,
+        )
+    }
+
+    private fun widget(context: Context): Check {
+        val placed = FocusWidget.placed(context)
+        val why = if (colorOs()) "; приложения с виджетом OnePlus и OPPO реже закрывают при очистке" else ""
+        return Check(
+            "widget", "Виджет на рабочем столе", if (placed) OK else UNKNOWN,
+            if (placed) "добавлен: экранное время и сбор видно, не открывая Focus"
+            else "покажет экранное время и идёт ли сбор$why",
+            if (placed) "" else "Добавить на экран", false,
         )
     }
 
@@ -271,7 +284,7 @@ object Checks {
                 details,
             )
             "alarms" -> buildList {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                     add(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).setData(Uri.parse("package:$pkg")))
                 }
                 add(details)
@@ -284,6 +297,11 @@ object Checks {
             }
             "autostart" -> startupLists(context) + autostartIntents() + listOf(details)
             "night" -> listOf(Intent(Intent.ACTION_POWER_USAGE_SUMMARY), details)
+            BandSync.CHECK_ID -> listOf(
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$pkg")),
+                Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION),
+                details,
+            )
             else -> listOf(details)
         }
     }

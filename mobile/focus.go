@@ -14,6 +14,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/PaulRychkov/phone-focus/internal/background"
+	"github.com/PaulRychkov/phone-focus/internal/bandsync"
+	"github.com/PaulRychkov/phone-focus/internal/exits"
 	"github.com/PaulRychkov/phone-focus/internal/publish"
 	"github.com/PaulRychkov/phone-focus/internal/state"
 	"github.com/PaulRychkov/phone-focus/internal/stream"
@@ -39,9 +41,21 @@ var (
 	lastCollected    int
 	healthStatus     string
 	work             *worklog.Log
+	lastQueued       *usage.Snapshot
 )
 
-const workLogBytes = 512 * 1024
+const (
+	workLogBytes = 512 * 1024
+	backfill     = 7 * 24 * time.Hour
+)
+
+var retryPauses = []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute}
+
+var retry struct {
+	sync.Mutex
+	timer *time.Timer
+	step  int
+}
 
 func parseAppInfo(raw string) map[string]usage.AppMeta {
 	if raw == "" {
@@ -85,6 +99,7 @@ func Configure(url, accessToken, device string, chat int64, dataDir string) erro
 		mediaPath = filepath.Join(dataDir, "media.jsonl")
 		healthPath = filepath.Join(dataDir, "health.jsonl")
 	} else if url != baseURL || chat != chatID || accessToken != token {
+		stopRetry()
 		logLocked(worklog.LevelInfo, "config", fmt.Sprintf("настройки изменены: адрес %q, chat_id %d, токен %s", url, chat, tokenState(accessToken)))
 	}
 	baseURL = url
@@ -174,7 +189,14 @@ func Flush() error {
 			logLocked(worklog.LevelError, "send", fmt.Sprintf("не отправлено %s: %v", typeName(d.Type), d.Err))
 		}
 	})
+	if errors.Is(err, publish.ErrBusy) {
+		return nil
+	}
 	left := box.Size()
+	planRetry(err, left)
+	if errors.Is(err, publish.ErrMore) {
+		err = nil
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	if sent > 0 {
@@ -193,6 +215,50 @@ func Flush() error {
 	return err
 }
 
+func planRetry(err error, left int) {
+	retry.Lock()
+	defer retry.Unlock()
+	switch {
+	case left == 0:
+		disarm()
+		retry.step = 0
+	case err == nil || errors.Is(err, publish.ErrMore):
+		disarm()
+		retry.step = 0
+		arm(time.Second)
+	case retry.timer == nil:
+		arm(retryPauses[min(retry.step, len(retryPauses)-1)])
+		retry.step++
+	}
+}
+
+func arm(pause time.Duration) {
+	var own *time.Timer
+	own = time.AfterFunc(pause, func() {
+		retry.Lock()
+		if retry.timer == own {
+			retry.timer = nil
+		}
+		retry.Unlock()
+		_ = Flush()
+	})
+	retry.timer = own
+}
+
+func disarm() {
+	if retry.timer != nil {
+		retry.timer.Stop()
+		retry.timer = nil
+	}
+}
+
+func stopRetry() {
+	retry.Lock()
+	defer retry.Unlock()
+	disarm()
+	retry.step = 0
+}
+
 func typeName(t string) string {
 	switch t {
 	case publish.TypeUsage:
@@ -208,24 +274,55 @@ func typeName(t string) string {
 }
 
 func Push(rawEvents string, appInfoJSON string, windowSeconds int64, nowMillis int64) error {
+	if err := Queue(rawEvents, appInfoJSON, windowSeconds, nowMillis); err != nil {
+		return err
+	}
+	return SendQueued()
+}
+
+func Queue(rawEvents string, appInfoJSON string, windowSeconds int64, nowMillis int64) error {
 	snapshot, sender, box, err := prepare(rawEvents, appInfoJSON, windowSeconds, nowMillis)
 	if err != nil {
 		Log(worklog.LevelError, "usage", "снимок не собран: "+err.Error())
 		return err
 	}
-
-	mu.Lock()
-	chat := chatID
-	mu.Unlock()
-	var sendErr error
-	if sender.Configured() && chat != 0 {
-		sendErr = Flush()
-	}
 	queued := box.Size()
 	mu.Lock()
-	summary = describe(snapshot, queued, sender.Configured(), chat != 0, sendErr)
+	defer mu.Unlock()
+	lastQueued = &snapshot
+	summary = describe(snapshot, queued, sender.Configured(), chatID != 0, nil)
+	return nil
+}
+
+func SendQueued() error {
+	mu.Lock()
+	box, chat := outbox, chatID
+	sender := publish.NewSender(baseURL, token)
 	mu.Unlock()
+	if box == nil || !sender.Configured() || chat == 0 {
+		return nil
+	}
+	sendErr := Flush()
+	queued := box.Size()
+	mu.Lock()
+	defer mu.Unlock()
+	if lastQueued != nil {
+		summary = describe(*lastQueued, queued, true, true, sendErr)
+	}
 	return sendErr
+}
+
+func EventsSince(nowMillis int64) int64 {
+	return max(ActivityCursor(), nowMillis-backfill.Milliseconds())
+}
+
+func ExitMeaning(description string) string {
+	meaning, ok := exits.Describe(description)
+	if !ok {
+		return ""
+	}
+	data, _ := json.Marshal(meaning)
+	return string(data)
 }
 
 func prepare(rawEvents string, appInfoJSON string, windowSeconds int64, nowMillis int64) (usage.Snapshot, *publish.Sender, *publish.Outbox, error) {
@@ -644,6 +741,19 @@ func joinLines(lines []string) string {
 		out += l
 	}
 	return out
+}
+
+func JudgeBandSync(factsJSON string) string {
+	var facts bandsync.Facts
+	if err := json.Unmarshal([]byte(factsJSON), &facts); err != nil {
+		return ""
+	}
+	data, _ := json.Marshal(bandsync.Judge(facts, phoneZone()))
+	return string(data)
+}
+
+func BandOutcome(before int64, written int64, seen bool, refused bool) string {
+	return bandsync.Outcome(before, written, seen, refused)
 }
 
 func JudgeBackground(factsJSON string) string {

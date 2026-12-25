@@ -61,7 +61,7 @@ export async function installBridge(page: Page, scenario: Scenario): Promise<voi
       turnOff: () => note('turnOff'),
       setOption: (name: string, value: boolean) => {
         note('setOption', name, value)
-        const key = { events: 'collectEvents', media: 'collectMedia', health: 'collectHealth' }[name]
+        const key = { events: 'collectEvents', media: 'collectMedia', health: 'collectHealth', band: 'collectBand' }[name]
         if (key) state.status[key] = value
       },
       openAppDetails: () => note('openAppDetails'),

@@ -19,11 +19,12 @@ object Lifecycle {
         return saved != MODE_OFF
     }
 
-    fun turnOn(context: Context) {
+    fun turnOn(context: Context, reason: String = "приложение открыто, включаю сбор") {
         val before = on(context)
         save(context, MODE_ON)
-        if (!before) runCatching { Focus.log("info", "service", "приложение открыто, включаю сбор") }
+        if (!before) runCatching { Focus.log("info", "service", reason) }
         keepRunning(context)
+        FocusWidget.refresh(context)
     }
 
     fun keepRunning(context: Context) {
@@ -37,17 +38,19 @@ object Lifecycle {
     fun turnOff(context: Context, then: () -> Unit) {
         save(context, MODE_OFF)
         runCatching { Focus.log("info", "service", "сбор выключен кнопкой в приложении") }
+        FocusWidget.refresh(context)
         SamplerService.cancel(context)
         Watchdog.cancel(context)
         MediaWatcher.disconnect()
         thread {
             val goodbye = thread {
                 SamplerService.finalCycle(context)
+                if (on(context)) return@thread
                 SamplerService.stopService(context)
                 SamplerService.sayStopped(context)
             }
             goodbye.join(GOODBYE_LIMIT_MS)
-            then()
+            if (!on(context)) then()
         }
     }
 

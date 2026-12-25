@@ -8,4 +8,14 @@
     <string name="band_channel_name">Данные браслета</string>
     <string name="band_nudge_title">Сон и тренировки ещё на браслете</string>
     <string name="band_nudge_text">Mi Fitness не передавал их с %1$s: он передаёт данные, только пока открыт. Нажми — он откроется и передаст, а Focus отправит их в бот</string>
+    <string name="widget_title">Экранное время сегодня</string>
+    <string name="widget_top">Больше всего: %1$s, %2$s</string>
+    <string name="widget_no_data">Данных за сегодня пока нет</string>
+    <string name="widget_no_access">Нет доступа к истории использования</string>
+    <string name="widget_working">Собирает, замер в %1$s</string>
+    <string name="widget_off">Остановлен. Нажмите, чтобы включить</string>
+    <string name="widget_never">Замеров ещё не было. Нажмите, чтобы начать</string>
+    <string name="widget_stalled">Замеры стоят с %1$s. Нажмите, чтобы продолжить</string>
+    <string name="widget_description">Экранное время за сегодня и идёт ли сбор</string>
+    <string name="widget_add_by_hand">Долгое нажатие на пустом месте экрана → «Виджеты» → Focus</string>
 </resources>

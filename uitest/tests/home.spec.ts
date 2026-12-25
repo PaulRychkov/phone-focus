@@ -156,6 +156,17 @@ test('many problems: one at a time, the rest behind one row that leads to the pe
   await expect(page.getByRole('region', { name: 'Разрешения', exact: true })).toBeVisible()
 })
 
+test('one missing setting is named on the screen exactly once', async ({ page }) => {
+  await launch(page, 'batteryOnly')
+  await expect(page.getByTestId('status')).toHaveText('Батарея оптимизирует Focus')
+  await expect(page.getByText('Батарея оптимизирует Focus')).toHaveCount(1)
+  await expect(page.getByTestId('fact-background-word')).toHaveText('Прерывалась')
+  await expect(page.getByTestId('fact-background')).toContainText('Что сделать, сказано выше')
+  await expect(page.getByTestId('fix-action')).toHaveText('Отключить оптимизацию')
+  await expect(page.getByTestId('more-fixes')).toHaveCount(0)
+  await shot(page, 'home-battery-only')
+})
+
 test('delivery error: the bot fact says data does not arrive, with the reason, and the button leads to the delivery page', async ({ page }) => {
   await launch(page, 'deliveryError')
   await expect(page.getByTestId('status')).toHaveText('Данные не доходят до бота')

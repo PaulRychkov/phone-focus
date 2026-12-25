@@ -157,14 +157,16 @@ const UNCHECKED_NAMES: Record<string, string> = {
 
 const phrases = (checks: Check[], names: Record<string, string>) => checks.map((check) => names[check.id] ?? check.title.toLowerCase()).join(', ')
 
-function backgroundFact({ checks }: AssessInput): Fact {
+function backgroundFact({ checks }: AssessInput, headline?: string): Fact {
   const base = { id: 'background' as const, label: 'Работа в фоне', page: 'permissions' as PageId }
   const watched = ['autostart', 'night', 'battery', 'background', 'data']
     .map((id) => find(checks, id))
     .filter((check): check is Check => check !== undefined)
   const broken = watched.filter((check) => check.state === 'missing')
   if (broken.length > 0) {
-    return { ...base, title: 'Работа в фоне прерывалась', tone: 'bad', word: 'Прерывалась', detail: sentence(phrases(broken, BROKEN_PHRASES)) }
+    const others = broken.filter((check) => check.id !== headline)
+    const detail = others.length > 0 ? sentence(phrases(others, BROKEN_PHRASES)) : 'Что сделать, сказано выше'
+    return { ...base, title: 'Работа в фоне прерывалась', tone: 'bad', word: 'Прерывалась', detail }
   }
   const unchecked = watched.filter((check) => check.state === 'unknown')
   if (unchecked.length > 0 && unchecked.every((check) => check.waiting)) {
@@ -301,6 +303,15 @@ export function fixFor(check: Check, delivery: Delivery | null): Fix {
         action: 'Разрешить',
         bridgeId: 'alarms',
       }
+    case 'widget':
+      return {
+        check,
+        title: check.title,
+        text: happened(),
+        steps: ['Нажмите «Добавить на экран» и подтвердите.', 'Если окно не появилось: долгое нажатие на пустом месте экрана → «Виджеты» → Focus.'],
+        action: 'Добавить на экран',
+        bridgeId: 'widget',
+      }
     case 'unused':
       return {
         check,
@@ -309,6 +320,16 @@ export function fixFor(check: Check, delivery: Delivery | null): Fix {
         steps: [],
         action: 'Отключить',
         bridgeId: 'unused',
+      }
+    case 'band_fetch':
+      return {
+        check,
+        title: check.title,
+        text: leadSentence(check),
+        steps: check.cause === 'off' ? [] : ['Включите «Разрешить отображение поверх других приложений» для Focus'],
+        action: check.cause === 'off' ? 'Открыть настройки' : 'Разрешить',
+        bridgeId: 'band_fetch',
+        page: check.cause === 'off' ? 'app' : undefined,
       }
     case 'band_sync':
       return {
@@ -343,10 +364,10 @@ function verdict(fixes: Fix[], facts: Fact[]): Pick<Assessment, 'tone' | 'headli
 }
 
 export function assess(input: AssessInput, now = Date.now()): Assessment {
-  const facts = [collectFact(input, now), botFact(input, now), backgroundFact(input)]
+  const fixes = input.connected ? openChecks(input.checks).map((check) => fixFor(check, input.delivery)) : []
+  const facts = [collectFact(input, now), botFact(input, now), backgroundFact(input, fixes[0]?.check.id)]
   if (!input.connected) {
-    return { tone: 'unknown', headline: 'Открыто вне телефона', summary: 'Данных нет.', facts, fixes: [] }
+    return { tone: 'unknown', headline: 'Открыто вне телефона', summary: 'Данных нет.', facts, fixes }
   }
-  const fixes = openChecks(input.checks).map((check) => fixFor(check, input.delivery))
   return { ...verdict(fixes, facts), facts, fixes }
 }

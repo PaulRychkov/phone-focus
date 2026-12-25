@@ -15,7 +15,11 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission
+        android:name="android.permission.SCHEDULE_EXACT_ALARM"
+        android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.health.READ_SLEEP" />
     <uses-permission android:name="android.permission.health.READ_EXERCISE" />
     <uses-permission android:name="android.permission.health.READ_STEPS" />
@@ -30,6 +34,10 @@
     <uses-permission android:name="android.permission.health.READ_RESTING_HEART_RATE" />
     <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_HISTORY" />
     <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND" />
+
+    <permission
+        android:name="dev.rychkov.permission.START_COLLECTOR"
+        android:protectionLevel="signature" />
 
     <queries>
         <package android:name="com.google.android.apps.healthdata" />
@@ -48,7 +56,8 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:label="@string/app_name">
+            android:label="@string/app_name"
+            android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -71,7 +80,8 @@
 
         <service
             android:name=".SamplerService"
-            android:exported="false"
+            android:exported="true"
+            android:permission="dev.rychkov.permission.START_COLLECTOR"
             android:foregroundServiceType="specialUse"
             android:stopWithTask="false">
             <property
@@ -97,6 +107,26 @@
         <receiver
             android:name=".SampleReceiver"
             android:exported="false" />
+        <receiver
+            android:name=".BandReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".CollectorReceiver"
+            android:exported="true"
+            android:permission="dev.rychkov.permission.START_COLLECTOR" />
+
+        <receiver
+            android:name=".FocusWidget"
+            android:exported="false"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/focus_widget_info" />
+        </receiver>
 
         <receiver
             android:name=".BootReceiver"

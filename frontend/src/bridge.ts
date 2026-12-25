@@ -1,3 +1,20 @@
+export interface LastExit {
+  at: number
+  kind: string
+  code: number
+  meaning: string
+  text: string
+}
+
+export interface Diagnostics {
+  battery_exempt: boolean
+  battery_exempt_lost_at: number
+  standby_bucket: string
+  app_updated_at: number
+  booted_at: number
+  last_exit?: LastExit
+}
+
 export interface Status {
   version?: string
   usageAccess: boolean
@@ -10,12 +27,14 @@ export interface Status {
   collectEvents: boolean
   collectMedia: boolean
   collectHealth: boolean
+  collectBand: boolean
   healthState: 'available' | 'update' | 'unavailable'
   healthGranted: boolean
   healthBackground: boolean
   eventsCursor: number
   summary: string
   pending: number
+  diagnostics?: Diagnostics
 }
 
 export interface AppUsage {
@@ -75,7 +94,7 @@ export interface LogEntry {
   msg: string
 }
 
-export type CollectOption = 'events' | 'media' | 'health'
+export type CollectOption = 'events' | 'media' | 'health' | 'band'
 
 export type Question = 'status' | 'snapshot' | 'checks' | 'delivery' | 'log'
 
@@ -112,6 +131,7 @@ export const fallbackStatus: Status = {
   collectEvents: true,
   collectMedia: true,
   collectHealth: true,
+  collectBand: true,
   healthState: 'unavailable',
   healthGranted: false,
   healthBackground: false,

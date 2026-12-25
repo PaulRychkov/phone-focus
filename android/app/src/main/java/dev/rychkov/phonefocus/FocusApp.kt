@@ -12,6 +12,7 @@ class FocusApp : Application() {
         logCrashes()
         dropOldChannels()
         Exits.note(this)
+        Diagnostics.note(this)
         Lifecycle.keepRunning(this)
     }
 

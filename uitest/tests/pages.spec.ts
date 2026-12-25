@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { calls } from './fakeBridge'
+import { healthy, healthyChecks, withChecks } from './fixtures'
 import { launch, redMarks, shot, visit } from './helpers'
 
 test('permissions: the verdict, three groups, every row says its own state, problems first', async ({ page }) => {
@@ -240,7 +241,7 @@ test('application page: version, mode, collection switches and battery help', as
   await launch(page, 'healthy')
   await visit(page, 'app')
   await expect(page.getByRole('listitem').filter({ hasText: 'Версия' })).toContainText('1.0.15')
-  await expect(page.getByRole('listitem').filter({ hasText: 'Закрытие окна и смахивание его не останавливают' })).toBeVisible()
+  await expect(page.getByRole('listitem').filter({ hasText: 'Закрытие окна и смахивание сбор не выключают' })).toBeVisible()
   await expect(page.getByTestId('collect-events')).toContainText('Последнее событие: 15 декабря, 11:55')
   await expect(page.getByTestId('collect-events')).toHaveAttribute('aria-checked', 'true')
   await page.getByTestId('collect-media').click()
@@ -248,6 +249,7 @@ test('application page: version, mode, collection switches and battery help', as
   await expect(page.getByTestId('collect-media')).toHaveAttribute('aria-checked', 'false')
   await page.getByTestId('collect-health').click()
   expect(await calls(page)).toContainEqual(['setOption', 'health', false])
+  await expect(page.getByTestId('collect-band')).toHaveCount(0)
   await expect(page.getByText('Не нажимайте «Остановить»')).toBeVisible()
   await shot(page, 'app')
   await shot(page, 'app', true)
@@ -288,4 +290,106 @@ test('turning off: shows calm progress, ignores back and taps, asks the bridge o
   await page.mouse.click(4, 4)
   await expect(progress).toBeVisible()
   expect((await calls(page)).filter(([name]) => name === 'turnOff')).toHaveLength(1)
+})
+
+test('permissions: the home screen widget is offered quietly and never counted as a problem', async ({ page }) => {
+  await launch(page, 'healthy')
+  await expect(page.getByText('Виджет на рабочем столе')).toHaveCount(0)
+  await visit(page, 'permissions')
+  await expect(page.getByTestId('permissions-verdict')).toHaveText('Всё в порядке')
+  await expect(page.getByTestId('permissions-summary')).toContainText('Работа в фоне: 7 из 7')
+  await expect(page.getByTestId('status-widget')).toHaveText('Не добавлен')
+  await expect(page.getByTestId('check-widget')).toContainText('Покажет экранное время и идёт ли сбор')
+  expect(await redMarks(page)).toBe(0)
+  await page.getByTestId('check-widget').scrollIntoViewIfNeeded()
+  await shot(page, 'permissions-widget')
+  await page.getByTestId('check-widget').getByRole('button', { name: 'Добавить на экран' }).click()
+  expect(await calls(page)).toContainEqual(['openCheck', 'widget'])
+})
+
+test('permissions: a placed widget is just marked as added', async ({ page }) => {
+  const scenario = healthy()
+  scenario.checks = withChecks({ widget: { state: 'ok', detail: 'добавлен: экранное время и сбор видно, не открывая Focus', action: '' } })
+  await launch(page, scenario)
+  await visit(page, 'permissions')
+  await expect(page.getByTestId('status-widget')).toHaveText('Добавлен')
+  await expect(page.getByTestId('check-widget').getByRole('button')).toHaveCount(0)
+})
+
+test('application page: says why the phone closed the app and when the battery exemption went away', async ({ page }) => {
+  const scenario = healthy()
+  scenario.status = {
+    ...scenario.status,
+    diagnostics: {
+      battery_exempt: false,
+      battery_exempt_lost_at: Date.parse('2026-12-15T09:40:00+05:00'),
+      standby_bucket: 'rare',
+      app_updated_at: Date.parse('2026-12-14T21:00:00+05:00'),
+      booted_at: Date.parse('2026-12-10T07:30:00+05:00'),
+      last_exit: {
+        at: Date.parse('2026-12-15T11:06:00+05:00'),
+        kind: 'o-kill',
+        code: 40,
+        meaning: 'смахнули из недавних',
+        text: 'остановлено системой: смахнули из недавних, o-kill(40)',
+      },
+    },
+  }
+  await launch(page, scenario)
+  await visit(page, 'app')
+  await expect(page.getByTestId('last-exit')).toContainText('15 декабря, 11:06: смахнули из недавних.')
+  await expect(page.getByTestId('battery-lost')).toContainText('Замечено 15 декабря, 09:40. Сейчас не выдано.')
+  await expect(page.getByTestId('standby')).toContainText('используется редко')
+  await expect(page.getByTestId('booted-at')).toContainText('10 декабря, 07:30')
+  await shot(page, 'app-diagnostics')
+})
+
+
+const bandFetch = (state: 'ok' | 'unknown', cause: string, detail: string, action: string) => ({
+  id: 'band_fetch',
+  title: 'Забирать данные с браслета самому',
+  state,
+  detail,
+  action,
+  required: false,
+  cause,
+})
+
+const withBandFetch = (...args: Parameters<typeof bandFetch>) => {
+  const scenario = healthy()
+  scenario.checks = [...healthyChecks(), bandFetch(...args)]
+  return scenario
+}
+
+test('permissions: the band fetch without its permission waits in the notes, is not red and is not counted', async ({ page }) => {
+  await launch(page, withBandFetch('unknown', 'permission', 'разрешите «Поверх других приложений»: Focus будет открывать Mi Fitness, пока экран выключен, и сон с тренировками придут сами', 'Разрешить'))
+  await visit(page, 'permissions')
+  await expect(page.getByTestId('permissions-verdict')).toHaveText('Всё в порядке')
+  const notes = page.locator('section').filter({ has: page.getByRole('heading', { name: 'К сведению' }) })
+  await expect(notes.getByTestId('check-band_fetch')).toContainText('пока экран выключен')
+  await expect(page.getByTestId('status-band_fetch')).toHaveText('Не разрешено')
+  expect(await redMarks(page)).toBe(0)
+  await page.getByTestId('check-band_fetch').scrollIntoViewIfNeeded()
+  await shot(page, 'permissions-band')
+  await page.getByTestId('check-band_fetch').getByRole('button', { name: 'Разрешить' }).click()
+  expect(await calls(page)).toContainEqual(['openCheck', 'band_fetch'])
+})
+
+test('permissions: the allowed band fetch says how the last attempt ended', async ({ page }) => {
+  await launch(page, withBandFetch('ok', '', 'последняя попытка 15.12 07:12: данные пришли', ''))
+  await visit(page, 'permissions')
+  await expect(page.getByTestId('status-band_fetch')).toHaveText('Включено')
+  await expect(page.getByTestId('check-band_fetch')).toContainText('15 декабря, 07:12: данные пришли')
+  await expect(page.getByTestId('check-band_fetch').getByRole('button')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'К сведению' })).toHaveCount(0)
+})
+
+test('the band fetch switched off leads to its switch, and the switch reaches the bridge', async ({ page }) => {
+  await launch(page, withBandFetch('unknown', 'off', 'выключено в настройках приложения', ''))
+  await visit(page, 'permissions')
+  await expect(page.getByTestId('status-band_fetch')).toHaveText('Выключено')
+  await page.getByTestId('check-band_fetch').getByRole('button', { name: 'Открыть настройки' }).click()
+  await page.getByTestId('collect-band').click()
+  expect(await calls(page)).toContainEqual(['setOption', 'band', false])
+  await expect(page.getByTestId('collect-band')).toHaveAttribute('aria-checked', 'false')
 })

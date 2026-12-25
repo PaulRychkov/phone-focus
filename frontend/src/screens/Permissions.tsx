@@ -19,6 +19,7 @@ const SECTIONS: Array<{ group: CheckGroup; title: string; note?: string; counted
   },
   { group: 'access', title: 'Доступ к данным', counted: true },
   { group: 'running', title: 'Что идёт сейчас', counted: false },
+  { group: 'note', title: 'К сведению', counted: false },
 ]
 
 const orderInGroup = (checks: Check[], group: CheckGroup): Check[] => {
@@ -148,7 +149,7 @@ export function Permissions({ data, open, refresh }: PermissionsProps) {
             note={note}
             action={counted ? <span className="shrink-0 text-secondary text-muted">{done} из {total}</span> : undefined}
           >
-            {members.map((check) => row(check, group === 'running' || checkKind(check) !== 'permission'))}
+            {members.map((check) => row(check, group === 'running' || check.id === 'band_fetch' || checkKind(check) !== 'permission'))}
           </Section>
         )
       })}

@@ -28,14 +28,22 @@ import kotlin.concurrent.thread
 
 class SamplerService : Service() {
 
+    private var started = false
+    private var quiet = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         running = true
+        runCatching { BandSync.watch(this) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val first = !started
+        started = true
+        val action = intent?.action
+        val coldStart = first && SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime() < COLD_START_MS
         configure(applicationContext)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -46,12 +54,27 @@ class SamplerService : Service() {
         } catch (e: Exception) {
             Focus.log("error", "service", "служба не стала основной: ${e.javaClass.simpleName}: ${e.message ?: ""}")
         }
+        if (action == ACTION_RESUME) {
+            Exits.opened(this)
+            if (coldStart) Exits.wokenBy(this, "включили нажатием на виджет")
+            Lifecycle.turnOn(applicationContext, "включаю сбор по нажатию на виджет")
+        }
         if (!Lifecycle.on(this)) {
+            quiet = first && action == ACTION_ENSURE
             stopSelf()
             return START_NOT_STICKY
         }
+        quiet = false
+        if (action == ACTION_ENSURE && coldStart) Exits.wokenBy(this, "разбудило соседнее приложение")
         if (intent == null) Focus.log("warn", "service", "служба перезапущена системой после остановки")
-        sampleIfOlder(applicationContext, if (intent == null) "restart" else "service", START_GAP_MS)
+        val trigger = when {
+            intent == null -> "restart"
+            action == ACTION_ENSURE -> "neighbour"
+            action == ACTION_RESUME -> "widget"
+            else -> "service"
+        }
+        val age = if (action == ACTION_ENSURE && !first) INTERVAL_MS - DUE_SLACK_MS else START_GAP_MS
+        sampleIfOlder(applicationContext, trigger, age)
         resumeSchedule(applicationContext)
         Watchdog.ensure(applicationContext)
         return START_STICKY
@@ -68,10 +91,11 @@ class SamplerService : Service() {
 
     override fun onDestroy() {
         running = false
+        BandSync.unwatch(this)
         if (Lifecycle.on(this)) {
             Focus.log("warn", "service", "служба остановлена при включённом сборе, запускаю снова")
             scheduleNext(applicationContext, RESUME_MS)
-        } else {
+        } else if (!quiet) {
             Focus.log("info", "service", "служба остановлена")
         }
         super.onDestroy()
@@ -115,6 +139,10 @@ class SamplerService : Service() {
         const val OPT_EVENTS = "collect_events"
         const val OPT_MEDIA = "collect_media"
         const val ACTION_SAMPLE = "dev.rychkov.phonefocus.SAMPLE"
+        const val ACTION_ENSURE = "dev.rychkov.phonefocus.ENSURE"
+        const val ACTION_RESUME = "dev.rychkov.phonefocus.RESUME"
+        const val TRIGGER_SEND = "send"
+        const val COLD_START_MS = 30L * 1000
         const val LAST_CYCLE = "last_cycle_ms"
         const val LAST_TRIGGER = "last_cycle_trigger"
         private const val NOTIFICATION_ID = 1001
@@ -133,6 +161,9 @@ class SamplerService : Service() {
         @Volatile
         var onCycleEnd: (() -> Unit)? = null
 
+        @Volatile
+        var onDelivered: (() -> Unit)? = null
+
         private val busySince = AtomicLong(0L)
 
         fun justResumed(): Boolean =
@@ -148,6 +179,12 @@ class SamplerService : Service() {
             if (!Lifecycle.on(app)) return
             if (!running) Lifecycle.keepRunning(app)
             sampleIfOlder(app, trigger, INTERVAL_MS - DUE_SLACK_MS)
+        }
+
+        fun runIfDue(context: Context, trigger: String) {
+            if (sinceLastSample(context) < INTERVAL_MS - DUE_SLACK_MS) return
+            scheduleNext(context)
+            runCycle(context, trigger)
         }
 
         fun sampleIfLate(context: Context, trigger: String) {
@@ -183,6 +220,7 @@ class SamplerService : Service() {
             val started = System.currentTimeMillis()
             if (!takeTurn(started)) return
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            var announced = false
             try {
                 configure(context)
                 Exits.noteSteady(context, started, prefs.getLong(LAST_SAMPLE, 0L))
@@ -198,6 +236,9 @@ class SamplerService : Service() {
                         Focus.log("error", "health", "Health Connect не прочитан: ${it.javaClass.simpleName}: ${it.message ?: ""}")
                         -1
                     }
+                    runCatching { BandSync.consider(context, "cycle") }.onFailure {
+                        Focus.log("error", "band", "браслет не опрошен: ${it.javaClass.simpleName}: ${it.message ?: ""}")
+                    }
                     runCatching { BandNudge.update(context, started) }
                 }
                 val events = collectStream(context, started, usage)
@@ -205,12 +246,21 @@ class SamplerService : Service() {
                 if (usage) {
                     val dayStart = startOfDay(started)
                     val raw = readEvents(context, dayStart, started)
-                    runCatching { Focus.push(raw, appInfoJson(context, raw), WINDOW_MS / 1000, started) }
-                        .onFailure { sendError = it.message ?: it.javaClass.simpleName }
-                } else {
-                    runCatching { Focus.flush() }.onFailure { sendError = it.message ?: it.javaClass.simpleName }
+                    runCatching {
+                        Focus.queue(raw, appInfoJson(context, raw), WINDOW_MS / 1000, started)
+                        FocusWidget.remember(context, Focus.lastSnapshot())
+                    }.onFailure { sendError = it.message ?: it.javaClass.simpleName }
                 }
                 prefs.edit().putLong(LAST_CYCLE, System.currentTimeMillis()).putString(LAST_TRIGGER, trigger).apply()
+                busySince.compareAndSet(started, 0L)
+                Diagnostics.note(context)
+                FocusWidget.refresh(context)
+                if (trigger != TRIGGER_SEND) {
+                    announced = true
+                    runCatching { onCycleEnd?.invoke() }
+                }
+                runCatching { if (usage) Focus.sendQueued() else Focus.flush() }
+                    .onFailure { sendError = it.message ?: it.javaClass.simpleName }
                 val beat = runCatching { Focus.heartbeat(heartbeatJson(context, trigger, Checks.all(context), started).toString(), System.currentTimeMillis()) }
                 val parts = arrayListOf<String>()
                 parts += if (usage) "событий $events" else "без доступа к истории использования"
@@ -224,7 +274,7 @@ class SamplerService : Service() {
                 runCatching { Focus.log("error", "cycle", "замер ($trigger) сорвался: ${t.javaClass.simpleName}: ${t.message ?: ""}") }
             } finally {
                 busySince.compareAndSet(started, 0L)
-                runCatching { onCycleEnd?.invoke() }
+                runCatching { if (announced) onDelivered?.invoke() else onCycleEnd?.invoke() }
             }
         }
 
@@ -254,6 +304,7 @@ class SamplerService : Service() {
                 .put("exits", Exits.json(context))
                 .put("settings_pages", runCatching { SettingsPages.listed(context) }.getOrDefault(JSONArray()))
                 .put("opened_pages", SettingsPages.opened(context))
+                .put("diagnostics", runCatching { Diagnostics.json(context, Diagnostics::iso) }.getOrDefault(JSONObject()))
                 .put("journal", JSONArray(runCatching { Focus.logTail(JOURNAL_LINES, "warn") }.getOrDefault("[]").ifEmpty { "[]" }))
         }
 
@@ -261,7 +312,7 @@ class SamplerService : Service() {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val events = prefs.getBoolean(OPT_EVENTS, true) && usage
             val raw = if (events) {
-                val since = maxOf(runCatching { Focus.activityCursor() }.getOrDefault(0L), now - BACKFILL_MS)
+                val since = runCatching { Focus.eventsSince(now) }.getOrDefault(now - BACKFILL_MS)
                 readEvents(context, since, now)
             } else {
                 ""
