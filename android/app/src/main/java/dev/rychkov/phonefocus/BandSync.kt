@@ -1,21 +1,17 @@
 package dev.rychkov.phonefocus
 
 import android.app.AlarmManager
-import android.app.KeyguardManager
 import android.app.PendingIntent
-import android.app.usage.UsageEvents
-import android.app.usage.UsageStatsManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
+import dev.rychkov.collect.BandApp
 import focus.Focus
 import org.json.JSONArray
 import org.json.JSONObject
@@ -26,31 +22,26 @@ object BandSync {
     const val OPTION = "collect_band"
     const val CHECK_ID = "band_fetch"
 
-    private const val ATTEMPTS = "band_attempts"
     private const val WOKE = "band_woke_ms"
-    private const val KEPT = 10
     private const val SETTLE_MS = 3L * 1000
     private const val SCREEN_LIMIT_MS = 8L * 1000
     private const val FINISH_AFTER_MS = 90L * 1000
     private const val EARLY_MS = 5L * 1000
     private const val HOME_WITHIN_MS = 10L * 60 * 1000
-    private const val SEEN_LOOKBACK_MS = 2L * 60 * 60 * 1000
     private const val WAKE_HOUR = 5
     private const val AREA = "band"
+    private const val SEEN_REPORT_MS = 2L * 60 * 60 * 1000
     private const val SCREEN_OFF = "screen_off"
     private const val CYCLE = "cycle"
-
-    private val PACKAGES = listOf("com.xiaomi.wearable", "com.mi.health")
 
     private val handler = Handler(Looper.getMainLooper())
     private var screen: BroadcastReceiver? = null
 
     private fun prefs(context: Context) = context.getSharedPreferences(SamplerService.PREFS, Context.MODE_PRIVATE)
 
-    fun isBandApp(name: String) = name in PACKAGES
+    fun isBandApp(name: String) = BandApp.isOne(name)
 
-    fun bandPackage(context: Context): String? =
-        PACKAGES.firstOrNull { context.packageManager.getLaunchIntentForPackage(it) != null }
+    fun bandPackage(context: Context): String? = BandApp.find(context)
 
     fun allowed(context: Context): Boolean = Settings.canDrawOverlays(context)
 
@@ -120,31 +111,17 @@ object BandSync {
     private fun verdict(facts: JSONObject): JSONObject? =
         runCatching { JSONObject(Focus.judgeBandSync(facts.toString())) }.getOrNull()
 
-    private fun facts(context: Context, trigger: String): JSONObject {
-        val now = System.currentTimeMillis()
-        val name = bandPackage(context)
-        val audio = context.getSystemService(AudioManager::class.java)
-        val power = context.getSystemService(PowerManager::class.java)
-        return JSONObject()
-            .put("now", now)
-            .put("trigger", trigger)
+    private fun facts(context: Context, trigger: String): JSONObject =
+        BandApp.facts(context, prefs(context), System.currentTimeMillis(), trigger)
             .put("woke", prefs(context).getLong(WOKE, 0L))
             .put("written", HealthSync.bandWrittenAt(context))
-            .put("seen", name?.let { lastSeen(context, it, now - SEEN_LOOKBACK_MS) } ?: 0L)
-            .put("attempts", attempts(context))
             .put("running", Lifecycle.on(context))
             .put("option", option(context))
             .put("allowed", allowed(context))
-            .put("present", name != null)
-            .put("in_use", inUse(context))
-            .put("call", audio.mode != AudioManager.MODE_NORMAL)
-            .put("saving", power.isPowerSaveMode)
-    }
 
     private fun attempt(context: Context, window: String, before: Long) {
         val name = bandPackage(context) ?: return
-        val launch = context.packageManager.getLaunchIntentForPackage(name) ?: return
-        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        val launch = BandApp.launch(context, name) ?: return
         val list = attempts(context)
         list.put(
             JSONObject()
@@ -185,9 +162,9 @@ object BandSync {
         val at = last.optLong("at")
         val age = System.currentTimeMillis() - at
         if (age < FINISH_AFTER_MS - EARLY_MS) return
-        if (age < HOME_WITHIN_MS && !inUse(context)) goHome(context)
+        if (age < HOME_WITHIN_MS && !BandApp.inUse(context)) BandApp.goHome(context)
         runCatching { HealthSync.collect(context, System.currentTimeMillis(), true) }
-        val seen = bandPackage(context)?.let { lastSeen(context, it, at) > 0L } ?: false
+        val seen = bandPackage(context)?.let { BandApp.lastSeen(context, it, at) > 0L } ?: false
         val result = Focus.bandOutcome(last.optLong("before"), HealthSync.bandWrittenAt(context), seen, last.optBoolean("refused"))
         last.put("result", result)
         keep(context, list)
@@ -207,46 +184,9 @@ object BandSync {
         else -> "данные не пришли"
     }
 
-    private fun goHome(context: Context) {
-        val home = Intent(Intent.ACTION_MAIN)
-            .addCategory(Intent.CATEGORY_HOME)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(home) }
-    }
+    private fun attempts(context: Context): JSONArray = BandApp.attempts(prefs(context))
 
-    private fun inUse(context: Context): Boolean {
-        val power = context.getSystemService(PowerManager::class.java)
-        val keyguard = context.getSystemService(KeyguardManager::class.java)
-        return power.isInteractive && !keyguard.isKeyguardLocked
-    }
-
-    private fun lastSeen(context: Context, name: String, from: Long): Long {
-        val usage = context.getSystemService(UsageStatsManager::class.java) ?: return 0L
-        val events = runCatching { usage.queryEvents(from, System.currentTimeMillis()) }.getOrNull() ?: return 0L
-        val event = UsageEvents.Event()
-        var seen = 0L
-        while (events.hasNextEvent()) {
-            events.getNextEvent(event)
-            if (event.packageName != name) continue
-            if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
-                event.eventType == UsageEvents.Event.ACTIVITY_PAUSED ||
-                event.eventType == UsageEvents.Event.ACTIVITY_STOPPED
-            ) {
-                seen = event.timeStamp
-            }
-        }
-        return seen
-    }
-
-    private fun attempts(context: Context): JSONArray =
-        runCatching { JSONArray(prefs(context).getString(ATTEMPTS, "[]") ?: "[]") }.getOrDefault(JSONArray())
-
-    private fun keep(context: Context, list: JSONArray?) {
-        if (list == null) return
-        val kept = JSONArray()
-        for (i in maxOf(0, list.length() - KEPT) until list.length()) kept.put(list.get(i))
-        prefs(context).edit().putString(ATTEMPTS, kept.toString()).apply()
-    }
+    private fun keep(context: Context, list: JSONArray?) = BandApp.keep(prefs(context), list)
 
     fun report(context: Context, time: (Long) -> Any): JSONObject {
         val name = bandPackage(context)
@@ -266,7 +206,7 @@ object BandSync {
             .put("option", option(context))
             .put("overlay_allowed", allowed(context))
             .put("written_at", time(HealthSync.bandWrittenAt(context)))
-            .put("app_seen_at", time(name?.let { lastSeen(context, it, System.currentTimeMillis() - SEEN_LOOKBACK_MS) } ?: 0L))
+            .put("app_seen_at", time(name?.let { BandApp.lastSeen(context, it, System.currentTimeMillis() - SEEN_REPORT_MS) } ?: 0L))
             .put("attempts", history)
     }
 
