@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -143,5 +144,21 @@ func TestLatestIgnoresHealth(t *testing.T) {
 	events := []Event{{Millis: 10, Kind: KindAppResumed}, {Millis: 99, Kind: KindSleep}, {Millis: 98, Kind: KindWorkout}, {Millis: 97, Kind: KindBody}}
 	if got := Latest(events, 0); got != 10 {
 		t.Fatalf("cursor %d, want 10", got)
+	}
+}
+
+func TestParseHealthWorkoutCarriesPulseAndCalories(t *testing.T) {
+	line := `{"kind":"workout","id":"w-1","start_ms":1765314000000,"end_ms":1765318200000,"modified_ms":1765340000000,"package":"com.xiaomi.wearable","exercise":"strength_training","hr_avg":121,"hr_min":80,"hr_max":164,"kcal":412,"active_kcal":350}`
+	ev, ok := ParseHealth(line, nil)
+	if !ok {
+		t.Fatal("workout line not parsed")
+	}
+	want := Measured{HeartAvg: 121, HeartMin: 80, HeartMax: 164, Kcal: 412, ActiveKcal: 350}
+	if ev.Measured != want {
+		t.Fatalf("measured %+v", ev.Measured)
+	}
+	data, err := json.Marshal(ev)
+	if err != nil || !strings.Contains(string(data), `"hr_avg":121`) || !strings.Contains(string(data), `"active_kcal":350`) {
+		t.Fatalf("sent as %s %v", data, err)
 	}
 }

@@ -23,7 +23,6 @@ object Background {
 
     private fun facts(context: Context): JSONObject = JSONObject()
         .put("now", System.currentTimeMillis())
-        .put("updated_at", updatedAt(context))
         .put("settings_seen_at", SettingsPages.seenAt(context))
         .put("locked_at", Recents.lockedAt(context))
         .put("stopped_at", Exits.forceStoppedAt(context))

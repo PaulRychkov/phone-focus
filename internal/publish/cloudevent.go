@@ -11,6 +11,7 @@ const (
 	TypeActivity = "phone.activity.events"
 	// TypeHeartbeat is the app's own state: version, permissions, last collection and delivery.
 	TypeHeartbeat = "phone.app.heartbeat"
+	TypeChatSync  = "phone.chat.sync"
 )
 
 type Envelope struct {

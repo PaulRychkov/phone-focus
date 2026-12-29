@@ -58,6 +58,15 @@ type Event struct {
 	Exercise   string  `json:"exercise,omitempty"`
 	Stages     []Stage `json:"stages,omitempty"`
 	Value      float64 `json:"value,omitempty"`
+	Measured
+}
+
+type Measured struct {
+	HeartAvg   int `json:"hr_avg,omitempty"`
+	HeartMin   int `json:"hr_min,omitempty"`
+	HeartMax   int `json:"hr_max,omitempty"`
+	Kcal       int `json:"kcal,omitempty"`
+	ActiveKcal int `json:"active_kcal,omitempty"`
 }
 
 type Stage struct {
@@ -186,22 +195,23 @@ func Batches(events []Event, deviceID string, chatID int64, timezone string) []B
 }
 
 type healthLine struct {
-	Kind       string `json:"kind"`
-	ID         string `json:"id"`
-	StartMs    int64  `json:"start_ms"`
-	EndMs      int64  `json:"end_ms"`
-	ModifiedMs int64  `json:"modified_ms"`
-	Package    string `json:"package"`
-	Label      string `json:"label"`
-	Title      string `json:"title"`
-	Exercise   string `json:"exercise"`
-	Measure    string `json:"measure"`
+	Kind       string  `json:"kind"`
+	ID         string  `json:"id"`
+	StartMs    int64   `json:"start_ms"`
+	EndMs      int64   `json:"end_ms"`
+	ModifiedMs int64   `json:"modified_ms"`
+	Package    string  `json:"package"`
+	Label      string  `json:"label"`
+	Title      string  `json:"title"`
+	Exercise   string  `json:"exercise"`
+	Measure    string  `json:"measure"`
 	Value      float64 `json:"value"`
 	Stages     []struct {
 		StartMs int64  `json:"start_ms"`
 		EndMs   int64  `json:"end_ms"`
 		Stage   string `json:"stage"`
 	} `json:"stages"`
+	Measured
 }
 
 func ParseHealth(line string, describe Describer) (Event, bool) {
@@ -230,6 +240,9 @@ func ParseHealth(line string, describe Describer) (Event, bool) {
 	default:
 		ev.Title, ev.Exercise = strings.TrimSpace(h.Title), strings.TrimSpace(h.Exercise)
 		ev.DurationMs, ev.End = h.EndMs-h.StartMs, FormatMillis(h.EndMs)
+		if h.Kind == KindWorkout {
+			ev.Measured = h.Measured
+		}
 	}
 	if ev.Package != "" && describe != nil {
 		ev.Label, _ = describe(ev.Package)

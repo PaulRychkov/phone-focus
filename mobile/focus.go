@@ -579,6 +579,27 @@ func Heartbeat(appJSON string, nowMillis int64) error {
 	return sendErr
 }
 
+func ChatSync(appVersion, health, usageAccess, problem string, nowMillis int64) error {
+	mu.Lock()
+	sender, device, chat := publish.NewSender(baseURL, token), deviceID, chatID
+	mu.Unlock()
+	if !sender.Configured() || chat == 0 {
+		return fmt.Errorf("адрес сервера или chat_id не заданы")
+	}
+	now := time.Now()
+	if nowMillis > 0 {
+		now = time.UnixMilli(nowMillis)
+	}
+	payload, err := publish.MarshalType(publish.TypeChatSync, uuid.NewString(), device, now, map[string]any{
+		"device_id": device, "chat_id": chat, "sent_at": now.UTC().Format(time.RFC3339),
+		"app_version": appVersion, "health": health, "usage": usageAccess, "error": problem,
+	})
+	if err != nil {
+		return err
+	}
+	return sender.Send(payload)
+}
+
 func isoTime(ms int64) string {
 	if ms <= 0 {
 		return ""

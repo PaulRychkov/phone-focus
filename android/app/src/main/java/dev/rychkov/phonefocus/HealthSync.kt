@@ -8,22 +8,12 @@ import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.HealthConnectFeatures
 import androidx.health.connect.client.PermissionController
 import androidx.health.connect.client.permission.HealthPermission
-import androidx.health.connect.client.records.BasalMetabolicRateRecord
-import androidx.health.connect.client.records.BodyFatRecord
-import androidx.health.connect.client.records.BodyWaterMassRecord
-import androidx.health.connect.client.records.BoneMassRecord
-import androidx.health.connect.client.records.ExerciseSessionRecord
-import androidx.health.connect.client.records.HeartRateRecord
-import androidx.health.connect.client.records.HeightRecord
-import androidx.health.connect.client.records.LeanBodyMassRecord
-import androidx.health.connect.client.records.Record
-import androidx.health.connect.client.records.RestingHeartRateRecord
-import androidx.health.connect.client.records.SleepSessionRecord
-import androidx.health.connect.client.records.StepsRecord
-import androidx.health.connect.client.records.WeightRecord
-import androidx.health.connect.client.records.metadata.Metadata
-import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
+import androidx.health.connect.client.records.HeartRateRecord
+import androidx.health.connect.client.records.StepsRecord
+import androidx.health.connect.client.records.metadata.Metadata
+import dev.rychkov.collect.HealthReader
+import dev.rychkov.collect.SentRecords
 import focus.Focus
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -34,55 +24,26 @@ import java.time.Instant
 import java.util.Date
 import java.util.Locale
 import kotlin.concurrent.thread
-import kotlin.reflect.KClass
 
 object HealthSync {
     const val OPTION = "collect_health"
     private const val PROVIDER = "com.google.android.apps.healthdata"
     private const val SENT = "health_sent"
     private const val SEEN = "health_seen"
-    private const val LOOKBACK_DAYS = 7
-    private const val LOOKBACK_MS = 7L * 24 * 60 * 60 * 1000
-    private const val BODY_LOOKBACK_DAYS = 29L
-    private const val BODY_HISTORY_DAYS = 365L
-    private const val PAGE = 500
     private const val MANAGE_PERMISSIONS = "android.health.connect.action.MANAGE_HEALTH_PERMISSIONS"
     private const val PROBE_MS = 2L * 24 * 60 * 60 * 1000
     const val BAND_APP = "com.xiaomi.wearable"
     private const val BAND_WRITTEN = "band_written_ms"
     private const val BAND_STALE_MS = 12L * 60 * 60 * 1000
 
-    private val sleep = HealthPermission.getReadPermission(SleepSessionRecord::class)
-    private val exercise = HealthPermission.getReadPermission(ExerciseSessionRecord::class)
-    private val steps = HealthPermission.getReadPermission(StepsRecord::class)
-    private val heartRate = HealthPermission.getReadPermission(HeartRateRecord::class)
+    private val sleep = HealthReader.sleep
+    private val exercise = HealthReader.exercise
+    private val steps = HealthReader.steps
+    private val heartRate = HealthReader.heartRate
     private val data = setOf(sleep, exercise, steps, heartRate)
-
-    private class Figure(val time: Instant, val value: Double, val metadata: Metadata)
-
-    private class Measure<T : Record>(
-        val name: String,
-        val title: String,
-        val unit: String,
-        private val type: KClass<T>,
-        private val read: (T) -> Figure,
-    ) {
-        val permission = HealthPermission.getReadPermission(type)
-
-        suspend fun found(c: HealthConnectClient, range: TimeRangeFilter): List<Figure> = readAll(c, type, range).map(read)
-    }
-
-    private val body = listOf(
-        Measure("weight", "вес", "кг", WeightRecord::class) { Figure(it.time, it.weight.inKilograms, it.metadata) },
-        Measure("height", "рост", "см", HeightRecord::class) { Figure(it.time, it.height.inMeters * 100, it.metadata) },
-        Measure("fat", "жир", "%", BodyFatRecord::class) { Figure(it.time, it.percentage.value, it.metadata) },
-        Measure("lean", "сухая масса", "кг", LeanBodyMassRecord::class) { Figure(it.time, it.mass.inKilograms, it.metadata) },
-        Measure("water", "вода", "кг", BodyWaterMassRecord::class) { Figure(it.time, it.mass.inKilograms, it.metadata) },
-        Measure("bone", "кости", "кг", BoneMassRecord::class) { Figure(it.time, it.mass.inKilograms, it.metadata) },
-        Measure("bmr", "основной обмен", "ккал", BasalMetabolicRateRecord::class) { Figure(it.time, it.basalMetabolicRate.inKilocaloriesPerDay, it.metadata) },
-        Measure("resting_hr", "пульс покоя", "уд/мин", RestingHeartRateRecord::class) { Figure(it.time, it.beatsPerMinute.toDouble(), it.metadata) },
-    )
-    private val bodyPermissions = body.map { it.permission }.toSet()
+    private val calories = setOf(HealthReader.totalCalories, HealthReader.activeCalories)
+    private val body = HealthReader.body
+    private val bodyPermissions = HealthReader.bodyPermissions
 
     @Volatile
     private var lastProbe = JSONObject()
@@ -90,8 +51,6 @@ object HealthSync {
     @Volatile
     private var lastProbeMs = 0L
     private const val PROBE_EVERY_MS = 6L * 60 * 60 * 1000
-
-    private class Line(val id: String, val version: Long, val json: String)
 
     fun state(context: Context): String = when (HealthConnectClient.getSdkStatus(context)) {
         HealthConnectClient.SDK_AVAILABLE -> "available"
@@ -111,7 +70,7 @@ object HealthSync {
         supported(context, HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_IN_BACKGROUND)
 
     fun wanted(context: Context): Set<String> {
-        val out = (data + bodyPermissions).toMutableSet()
+        val out = (data + calories + bodyPermissions).toMutableSet()
         if (available(context)) {
             if (backgroundSupported(context)) out += HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
             if (supported(context, HealthConnectFeatures.FEATURE_READ_HEALTH_DATA_HISTORY)) {
@@ -178,7 +137,8 @@ object HealthSync {
             perm("health_sleep", "Health Connect: сон", sleep, true, "сна в отчёте не будет"),
             perm("health_exercise", "Health Connect: тренировки", exercise, true, "тренировок в отчёте не будет"),
             perm("health_steps", "Health Connect: шаги", steps, false, "не проверить, пишет ли браслет"),
-            perm("health_heart", "Health Connect: пульс", heartRate, false, "не проверить, пишет ли браслет"),
+            perm("health_heart", "Health Connect: пульс", heartRate, false, "у тренировок не будет пульса"),
+            caloriesPermission(granted),
             bodyPermission(granted),
         )
         out += if (backgroundSupported(context)) {
@@ -249,6 +209,15 @@ object HealthSync {
         )
     }
 
+    private fun caloriesPermission(granted: Set<String>): Checks.Check {
+        val ok = granted.containsAll(calories)
+        return Checks.Check(
+            "health_calories", "Health Connect: калории тренировок", if (ok) Checks.OK else Checks.WARN,
+            if (ok) "разрешено" else "нет разрешения: у тренировок не будет калорий",
+            "Разрешить", false,
+        )
+    }
+
     private fun bodyData(seen: JSONObject): Checks.Check {
         val found = seen.optString("body")
         return if (found.isNotEmpty()) {
@@ -268,7 +237,7 @@ object HealthSync {
         val cause = if (bandWrites) "шаги и пульс приходят, а сон Mi Fitness не передаёт" else "Mi Fitness ничего не передаёт"
         return Checks.Check(
             "health_sleep_data", "Сон с браслета", Checks.WARN,
-            "за $LOOKBACK_DAYS дней ни одной записи: $cause. Проверь, что сон есть в самом Mi Fitness, а в Health Connect у Mi Fitness разрешена запись сна",
+            "за ${HealthReader.LOOKBACK_DAYS} дней ни одной записи: $cause. Проверь, что сон есть в самом Mi Fitness, а в Health Connect у Mi Fitness разрешена запись сна",
             "Открыть", false,
         )
     }
@@ -277,7 +246,7 @@ object HealthSync {
         if (seen.optInt("workouts") > 0) {
             Checks.Check("health_workout_data", "Тренировки с браслета", Checks.OK, "последняя: ${span(seen, "workout")}", "", false)
         } else {
-            Checks.Check("health_workout_data", "Тренировки с браслета", Checks.WARN, "за $LOOKBACK_DAYS дней ни одной записи", "Открыть", false)
+            Checks.Check("health_workout_data", "Тренировки с браслета", Checks.WARN, "за ${HealthReader.LOOKBACK_DAYS} дней ни одной записи", "Открыть", false)
         }
 
     private fun span(seen: JSONObject, kind: String): String {
@@ -290,18 +259,18 @@ object HealthSync {
         context.getSharedPreferences(SamplerService.PREFS, Context.MODE_PRIVATE).getString(SEEN, null)
             ?.let { raw -> runCatching { JSONObject(raw) }.getOrNull() }
 
-    private fun latest(figures: Map<Measure<*>, List<Figure>>): String =
+    private fun latest(figures: Map<HealthReader.Measure<*>, List<HealthReader.Figure>>): String =
         figures.mapNotNull { (m, found) -> found.maxByOrNull { it.time }?.let { m to it } }.joinToString(", ") { (m, f) ->
             val value = String.format(Locale.getDefault(), "%.1f", f.value).removeSuffix(",0").removeSuffix(".0")
             "${m.title} $value ${m.unit} (${SimpleDateFormat("dd.MM", Locale.getDefault()).format(Date(f.time.toEpochMilli()))})"
         }
 
-    private fun remember(context: Context, sleeps: List<SleepSessionRecord>, workouts: List<ExerciseSessionRecord>, figures: Map<Measure<*>, List<Figure>>) {
-        val seen = JSONObject().put("sleeps", sleeps.size).put("workouts", workouts.size).put("body", latest(figures))
-        sleeps.maxByOrNull { it.endTime }?.let {
+    private fun remember(context: Context, found: HealthReader.Found) {
+        val seen = JSONObject().put("sleeps", found.sleeps.size).put("workouts", found.workouts.size).put("body", latest(found.figures))
+        found.sleeps.maxByOrNull { it.endTime }?.let {
             seen.put("sleep_start", it.startTime.toEpochMilli()).put("sleep_end", it.endTime.toEpochMilli())
         }
-        workouts.maxByOrNull { it.endTime }?.let {
+        found.workouts.maxByOrNull { it.endTime }?.let {
             seen.put("workout_start", it.startTime.toEpochMilli()).put("workout_end", it.endTime.toEpochMilli())
         }
         context.getSharedPreferences(SamplerService.PREFS, Context.MODE_PRIVATE).edit().putString(SEEN, seen.toString()).apply()
@@ -327,65 +296,37 @@ object HealthSync {
             return 0
         }
         val granted = granted(context)
-        val measures = body.filter { it.permission in granted }
-        if (sleep !in granted && exercise !in granted && measures.isEmpty()) {
+        if (!HealthReader.readsAnything(granted)) {
             report(context, granted, 0, 0, 0, 0, "")
             return 0
         }
         val c = client(context)
-        val range = TimeRangeFilter.between(Instant.ofEpochMilli(now - LOOKBACK_MS), Instant.ofEpochMilli(now))
-        var sleeps = emptyList<SleepSessionRecord>()
-        var workouts = emptyList<ExerciseSessionRecord>()
-        val figures = LinkedHashMap<Measure<*>, List<Figure>>()
+        val found = HealthReader.Found()
+        var lines = emptyList<HealthReader.Line>()
         val failure = runCatching {
             runBlocking {
-                if (sleep in granted) sleeps = readAll(c, SleepSessionRecord::class, range)
-                if (exercise in granted) workouts = readAll(c, ExerciseSessionRecord::class, range)
-                val since = Instant.ofEpochMilli(now).minus(Duration.ofDays(bodyDays(granted)))
-                for (m in measures) figures[m] = m.found(c, TimeRangeFilter.between(since, Instant.ofEpochMilli(now)))
+                HealthReader.read(c, granted, now, found)
+                lines = HealthReader.lines(context, c, granted, found)
             }
         }.exceptionOrNull()
         if (failure == null) {
-            remember(context, sleeps, workouts, figures)
-            noteBandWrites(context, sleeps.asSequence().map { it.metadata } + workouts.asSequence().map { it.metadata } + figures.values.asSequence().flatten().map { it.metadata })
+            remember(context, found)
+            noteBandWrites(context, found.writers())
         }
         if (withProbe || now - lastProbeMs > PROBE_EVERY_MS || bandStale(context, now)) {
             lastProbe = probe(context, c, granted, now)
             lastProbeMs = now
         }
-        val lines = sleeps.map { sleepLine(context, it) } + workouts.map { workoutLine(context, it) } +
-            figures.flatMap { (m, found) -> found.map { bodyLine(context, m, it) } }
-        val bodyRead = figures.values.sumOf { it.size }
-        var rejected = 0
         val prefs = context.getSharedPreferences(SamplerService.PREFS, Context.MODE_PRIVATE)
-        val sent = runCatching { JSONObject(prefs.getString(SENT, "{}") ?: "{}") }.getOrDefault(JSONObject())
-        val keep = JSONObject()
-        var queued = 0
-        for (line in lines) {
-            if (sent.optLong(line.id, -1L) == line.version) {
-                keep.put(line.id, line.version)
-                continue
-            }
-            if (runCatching { Focus.recordHealth(line.json) }.isSuccess) {
-                keep.put(line.id, line.version)
-                queued++
-            } else {
-                rejected++
-            }
-        }
-        prefs.edit().putString(SENT, keep.toString()).apply()
+        val passed = SentRecords.passNew(prefs, SENT, lines) { Focus.recordHealth(it) }
         val error = failure?.let { "${it.javaClass.simpleName}: ${it.message ?: ""}" }
-            ?: if (rejected > 0) "rejected $rejected records" else ""
-        report(context, granted, sleeps.size, workouts.size, bodyRead, queued, error)
+            ?: if (passed.rejected > 0) "rejected ${passed.rejected} records" else found.problems.joinToString("; ")
+        val queued = passed.queued
+        report(context, granted, found.sleeps.size, found.workouts.size, found.bodyRead, queued, error)
+        val read = "Health Connect: прочитано снов ${found.sleeps.size}, тренировок ${found.workouts.size}, показателей тела ${found.bodyRead}, новых $queued"
         when {
-            error.isNotEmpty() -> Focus.log(
-                "error", "health",
-                "Health Connect: прочитано снов ${sleeps.size}, тренировок ${workouts.size}, показателей тела $bodyRead, новых $queued; ошибка: $error",
-            )
-            queued > 0 -> Focus.log(
-                "info", "health",
-                "Health Connect: прочитано снов ${sleeps.size}, тренировок ${workouts.size}, показателей тела $bodyRead, новых $queued",
-            )
+            error.isNotEmpty() -> Focus.log("error", "health", "$read; ошибка: $error")
+            queued > 0 -> Focus.log("info", "health", read)
         }
         return queued
     }
@@ -417,13 +358,13 @@ object HealthSync {
         val failure = runCatching {
             runBlocking {
                 if (steps in granted) {
-                    val found = readAll(c, StepsRecord::class, range)
+                    val found = HealthReader.readAll(c, StepsRecord::class, range)
                     stepRecords = found.size
                     found.forEach { origins += it.metadata.dataOrigin.packageName }
                     noteBandWrites(context, found.asSequence().map { it.metadata })
                 }
                 if (heartRate in granted) {
-                    val found = readAll(c, HeartRateRecord::class, range)
+                    val found = HealthReader.readAll(c, HeartRateRecord::class, range)
                     heartRecords = found.size
                     found.forEach { origins += it.metadata.dataOrigin.packageName }
                     noteBandWrites(context, found.asSequence().map { it.metadata })
@@ -442,112 +383,4 @@ object HealthSync {
     private fun bandVersion(context: Context): String = runCatching {
         context.packageManager.getPackageInfo(BandSync.bandPackage(context) ?: BAND_APP, 0).versionName ?: ""
     }.getOrDefault("")
-
-    private suspend fun <T : Record> readAll(c: HealthConnectClient, type: KClass<T>, range: TimeRangeFilter): List<T> {
-        val out = ArrayList<T>()
-        var token: String? = null
-        do {
-            val page = c.readRecords(
-                ReadRecordsRequest(recordType = type, timeRangeFilter = range, pageSize = PAGE, pageToken = token)
-            )
-            out += page.records
-            token = page.pageToken
-        } while (token != null)
-        return out
-    }
-
-    private fun sleepLine(context: Context, r: SleepSessionRecord): Line {
-        val json = base(context, "sleep", r.metadata, r.startTime, r.endTime, r.title)
-        val stages = JSONArray()
-        for (s in r.stages) {
-            stages.put(
-                JSONObject()
-                    .put("start_ms", s.startTime.toEpochMilli())
-                    .put("end_ms", s.endTime.toEpochMilli())
-                    .put("stage", stageName(s.stage))
-            )
-        }
-        json.put("stages", stages)
-        return Line(r.metadata.id, r.metadata.lastModifiedTime.toEpochMilli(), json.toString())
-    }
-
-    private fun workoutLine(context: Context, r: ExerciseSessionRecord): Line {
-        val json = base(context, "workout", r.metadata, r.startTime, r.endTime, r.title)
-            .put("exercise", exerciseName(r.exerciseType))
-        return Line(r.metadata.id, r.metadata.lastModifiedTime.toEpochMilli(), json.toString())
-    }
-
-    private fun bodyDays(granted: Set<String>) =
-        if (HealthPermission.PERMISSION_READ_HEALTH_DATA_HISTORY in granted) BODY_HISTORY_DAYS else BODY_LOOKBACK_DAYS
-
-    private fun bodyLine(context: Context, m: Measure<*>, f: Figure): Line {
-        val json = JSONObject()
-            .put("kind", "body")
-            .put("id", f.metadata.id)
-            .put("start_ms", f.time.toEpochMilli())
-            .put("modified_ms", f.metadata.lastModifiedTime.toEpochMilli())
-            .put("package", f.metadata.dataOrigin.packageName)
-            .put("label", appLabel(context, f.metadata.dataOrigin.packageName))
-            .put("measure", m.name)
-            .put("value", Math.round(f.value * 100) / 100.0)
-        return Line(f.metadata.id, f.metadata.lastModifiedTime.toEpochMilli(), json.toString())
-    }
-
-    private fun base(context: Context, kind: String, metadata: Metadata, start: Instant, end: Instant, title: String?): JSONObject {
-        val pkg = metadata.dataOrigin.packageName
-        return JSONObject()
-            .put("kind", kind)
-            .put("id", metadata.id)
-            .put("start_ms", start.toEpochMilli())
-            .put("end_ms", end.toEpochMilli())
-            .put("modified_ms", metadata.lastModifiedTime.toEpochMilli())
-            .put("package", pkg)
-            .put("label", appLabel(context, pkg))
-            .put("title", title ?: "")
-    }
-
-    private fun appLabel(context: Context, pkg: String): String = runCatching {
-        val pm = context.packageManager
-        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
-    }.getOrDefault("")
-
-    private fun stageName(stage: Int) = when (stage) {
-        SleepSessionRecord.STAGE_TYPE_AWAKE -> "awake"
-        SleepSessionRecord.STAGE_TYPE_SLEEPING -> "sleeping"
-        SleepSessionRecord.STAGE_TYPE_OUT_OF_BED -> "out_of_bed"
-        SleepSessionRecord.STAGE_TYPE_LIGHT -> "light"
-        SleepSessionRecord.STAGE_TYPE_DEEP -> "deep"
-        SleepSessionRecord.STAGE_TYPE_REM -> "rem"
-        SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED -> "awake_in_bed"
-        else -> "unknown"
-    }
-
-    private fun exerciseName(type: Int) = when (type) {
-        ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING -> "strength_training"
-        ExerciseSessionRecord.EXERCISE_TYPE_WEIGHTLIFTING -> "weightlifting"
-        ExerciseSessionRecord.EXERCISE_TYPE_CALISTHENICS -> "calisthenics"
-        ExerciseSessionRecord.EXERCISE_TYPE_HIGH_INTENSITY_INTERVAL_TRAINING -> "hiit"
-        ExerciseSessionRecord.EXERCISE_TYPE_RUNNING -> "running"
-        ExerciseSessionRecord.EXERCISE_TYPE_RUNNING_TREADMILL -> "treadmill"
-        ExerciseSessionRecord.EXERCISE_TYPE_WALKING -> "walking"
-        ExerciseSessionRecord.EXERCISE_TYPE_HIKING -> "hiking"
-        ExerciseSessionRecord.EXERCISE_TYPE_BIKING -> "biking"
-        ExerciseSessionRecord.EXERCISE_TYPE_BIKING_STATIONARY -> "stationary_bike"
-        ExerciseSessionRecord.EXERCISE_TYPE_ELLIPTICAL -> "elliptical"
-        ExerciseSessionRecord.EXERCISE_TYPE_ROWING_MACHINE -> "rowing_machine"
-        ExerciseSessionRecord.EXERCISE_TYPE_STAIR_CLIMBING -> "stair_climbing"
-        ExerciseSessionRecord.EXERCISE_TYPE_STAIR_CLIMBING_MACHINE -> "stair_machine"
-        ExerciseSessionRecord.EXERCISE_TYPE_SWIMMING_POOL -> "swimming_pool"
-        ExerciseSessionRecord.EXERCISE_TYPE_SWIMMING_OPEN_WATER -> "swimming_open_water"
-        ExerciseSessionRecord.EXERCISE_TYPE_YOGA -> "yoga"
-        ExerciseSessionRecord.EXERCISE_TYPE_PILATES -> "pilates"
-        ExerciseSessionRecord.EXERCISE_TYPE_STRETCHING -> "stretching"
-        ExerciseSessionRecord.EXERCISE_TYPE_BOXING -> "boxing"
-        ExerciseSessionRecord.EXERCISE_TYPE_MARTIAL_ARTS -> "martial_arts"
-        ExerciseSessionRecord.EXERCISE_TYPE_DANCING -> "dancing"
-        ExerciseSessionRecord.EXERCISE_TYPE_EXERCISE_CLASS -> "exercise_class"
-        ExerciseSessionRecord.EXERCISE_TYPE_BOOT_CAMP -> "boot_camp"
-        ExerciseSessionRecord.EXERCISE_TYPE_OTHER_WORKOUT -> "other"
-        else -> "type_$type"
-    }
 }

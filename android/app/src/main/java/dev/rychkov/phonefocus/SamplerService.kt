@@ -1,27 +1,22 @@
 package dev.rychkov.phonefocus
 
 import android.app.AlarmManager
-import android.app.AppOpsManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
-import android.app.usage.UsageEvents
-import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.Process
 import android.os.SystemClock
+import dev.rychkov.collect.UsageReader
 import focus.Focus
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Calendar
 import java.util.concurrent.atomic.AtomicLong
 import java.util.TimeZone
 import kotlin.concurrent.thread
@@ -134,8 +129,6 @@ class SamplerService : Service() {
         private const val START_GAP_MS = 60L * 1000
         private const val LATE_MS = INTERVAL_MS + 5L * 60 * 1000
         private const val JOURNAL_LINES = 40L
-        const val WINDOW_MS = 10L * 60 * 1000
-        const val BACKFILL_MS = 7L * 24 * 60 * 60 * 1000
         const val OPT_EVENTS = "collect_events"
         const val OPT_MEDIA = "collect_media"
         const val ACTION_SAMPLE = "dev.rychkov.phonefocus.SAMPLE"
@@ -244,10 +237,10 @@ class SamplerService : Service() {
                 val events = collectStream(context, started, usage)
                 var sendError = ""
                 if (usage) {
-                    val dayStart = startOfDay(started)
-                    val raw = readEvents(context, dayStart, started)
+                    val dayStart = UsageReader.startOfDay(started)
+                    val raw = UsageReader.readEvents(context, dayStart, started)
                     runCatching {
-                        Focus.queue(raw, appInfoJson(context, raw), WINDOW_MS / 1000, started)
+                        Focus.queue(raw, UsageReader.appInfoJson(context, raw), UsageReader.WINDOW_MS / 1000, started)
                         FocusWidget.remember(context, Focus.lastSnapshot())
                     }.onFailure { sendError = it.message ?: it.javaClass.simpleName }
                 }
@@ -312,90 +305,19 @@ class SamplerService : Service() {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             val events = prefs.getBoolean(OPT_EVENTS, true) && usage
             val raw = if (events) {
-                val since = runCatching { Focus.eventsSince(now) }.getOrDefault(now - BACKFILL_MS)
-                readEvents(context, since, now)
+                val since = runCatching { Focus.eventsSince(now) }.getOrDefault(now - UsageReader.BACKFILL_MS)
+                UsageReader.readEvents(context, since, now)
             } else {
                 ""
             }
-            return runCatching { Focus.collect(raw, appInfoJson(context, raw), TimeZone.getDefault().id, now) }
+            return runCatching { Focus.collect(raw, UsageReader.appInfoJson(context, raw), TimeZone.getDefault().id, now) }
                 .getOrElse {
                     Focus.log("error", "collect", "лента не собрана: ${it.message ?: it.javaClass.simpleName}")
                     0L
                 }
         }
 
-        private fun startOfDay(now: Long): Long {
-            val cal = Calendar.getInstance()
-            cal.timeInMillis = now
-            cal.set(Calendar.HOUR_OF_DAY, 0)
-            cal.set(Calendar.MINUTE, 0)
-            cal.set(Calendar.SECOND, 0)
-            cal.set(Calendar.MILLISECOND, 0)
-            return cal.timeInMillis
-        }
-
-        fun readEvents(context: Context, since: Long, until: Long): String {
-            val manager = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-            val builder = StringBuilder()
-            val stream = manager.queryEvents(since, until)
-            val event = UsageEvents.Event()
-            while (stream.hasNextEvent()) {
-                stream.getNextEvent(event)
-                builder.append(event.timeStamp).append('\t')
-                    .append(event.eventType).append('\t')
-                    .append(event.packageName ?: "").append('\t')
-                    .append(event.className ?: "").append('\n')
-            }
-            return builder.toString()
-        }
-
-        private fun appInfoJson(context: Context, raw: String): String {
-            val pm = context.packageManager
-            val packages = raw.lineSequence()
-                .mapNotNull { it.split('\t').getOrNull(2)?.trim() }
-                .filter { it.isNotEmpty() }
-                .toSet()
-            val root = JSONObject()
-            for (pkg in packages) {
-                try {
-                    val info = pm.getApplicationInfo(pkg, 0)
-                    val entry = JSONObject()
-                        .put("label", pm.getApplicationLabel(info).toString())
-                        .put("category", categoryId(info))
-                    root.put(pkg, entry)
-                } catch (e: PackageManager.NameNotFoundException) {
-                }
-            }
-            return root.toString()
-        }
-
-        private fun categoryId(info: ApplicationInfo): String {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return ""
-            return when (info.category) {
-                ApplicationInfo.CATEGORY_GAME -> "games"
-                ApplicationInfo.CATEGORY_SOCIAL -> "social"
-                ApplicationInfo.CATEGORY_VIDEO -> "video"
-                ApplicationInfo.CATEGORY_NEWS -> "reading"
-                ApplicationInfo.CATEGORY_PRODUCTIVITY -> "productivity"
-                else -> ""
-            }
-        }
-
-        fun hasAccess(context: Context): Boolean {
-            val ops = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
-            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
-            } else {
-                @Suppress("DEPRECATION")
-                ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
-            }
-            if (mode == AppOpsManager.MODE_DEFAULT) {
-                return context.checkCallingOrSelfPermission(
-                    android.Manifest.permission.PACKAGE_USAGE_STATS
-                ) == PackageManager.PERMISSION_GRANTED
-            }
-            return mode == AppOpsManager.MODE_ALLOWED
-        }
+        fun hasAccess(context: Context): Boolean = UsageReader.hasAccess(context)
 
         fun configure(context: Context) {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
