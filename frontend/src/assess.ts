@@ -1,4 +1,4 @@
-import type { Check, Delivery, Snapshot } from './bridge'
+import type { Check, Delivery, LastDay, Snapshot } from './bridge'
 import { explanation, isDataNote, isPhoneSetting, lastDeliveredAt, leadSentence } from './derive'
 import { formatAgo, formatMoment, sentence } from './format'
 import type { PageId } from './hooks/useNavigation'
@@ -19,6 +19,7 @@ const PRIORITY = [
   'health',
   'health_sleep',
   'health_exercise',
+  'band_fetch',
   'health_background',
   'health_steps',
   'health_heart',
@@ -66,7 +67,12 @@ export interface AssessInput {
   delivery: Delivery | null
   snapshot: Snapshot | null
   connected: boolean
+  lastDay?: LastDay
 }
+
+const STOPS_BY_CHOICE = new Set(['телефон был выключен', 'выключили кнопкой'])
+
+const stopsNotChosen = (lastDay: LastDay | undefined) => (lastDay?.stops ?? []).filter((stop) => !STOPS_BY_CHOICE.has(stop.why)).length
 
 const find = (checks: Check[], id: string) => checks.find((check) => check.id === id)
 
@@ -157,7 +163,7 @@ const UNCHECKED_NAMES: Record<string, string> = {
 
 const phrases = (checks: Check[], names: Record<string, string>) => checks.map((check) => names[check.id] ?? check.title.toLowerCase()).join(', ')
 
-function backgroundFact({ checks }: AssessInput, headline?: string): Fact {
+function backgroundFact({ checks, lastDay }: AssessInput, headline?: string): Fact {
   const base = { id: 'background' as const, label: 'Работа в фоне', page: 'permissions' as PageId }
   const watched = ['autostart', 'night', 'battery', 'background', 'data']
     .map((id) => find(checks, id))
@@ -167,6 +173,10 @@ function backgroundFact({ checks }: AssessInput, headline?: string): Fact {
     const others = broken.filter((check) => check.id !== headline)
     const detail = others.length > 0 ? sentence(phrases(others, BROKEN_PHRASES)) : 'Что сделать, сказано выше'
     return { ...base, title: 'Работа в фоне прерывалась', tone: 'bad', word: 'Прерывалась', detail }
+  }
+  const stops = stopsNotChosen(lastDay)
+  if (stops > 0) {
+    return { ...base, title: 'Focus останавливался за сутки', tone: 'attention', word: 'Прерывалась', detail: `Остановок за сутки: ${stops}` }
   }
   const unchecked = watched.filter((check) => check.state === 'unknown')
   if (unchecked.length > 0 && unchecked.every((check) => check.waiting)) {
@@ -228,7 +238,11 @@ export function fixFor(check: Check, delivery: Delivery | null): Fix {
         steps:
           check.state === 'unknown'
             ? [SETTINGS_OF_FOCUS, 'Включите «Автозапуск» и «Разрешить фоновую активность».', 'Вернитесь в Focus: дальше он проверит себя сам.']
-            : [SETTINGS_OF_FOCUS, 'Проверьте, что включены «Автозапуск» и «Разрешить фоновую активность».'],
+            : [
+                SETTINGS_OF_FOCUS,
+                'Проверьте, что включены «Автозапуск» и «Разрешить фоновую активность».',
+                'Смахните Focus из недавних и не открывайте полчаса: пункт закроется, если сбор вернётся сам.',
+              ],
         action: 'Открыть настройки Focus',
         bridgeId: 'background',
       }

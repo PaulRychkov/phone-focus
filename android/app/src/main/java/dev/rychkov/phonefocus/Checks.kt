@@ -146,7 +146,7 @@ object Checks {
         val ok = (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager).canScheduleExactAlarms()
         return Check(
             "alarms", "Точные будильники", if (ok) OK else WARN,
-            if (ok) "замер раз в 10 минут по точному будильнику" else "замеры будут сдвигаться, ночью — реже",
+            if (ok) "замеры идут по точному будильнику" else "замеры будут сдвигаться, ночью — реже",
             if (ok || Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) "" else "Разрешить", false,
         )
     }

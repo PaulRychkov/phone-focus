@@ -35,6 +35,20 @@ export interface Status {
   summary: string
   pending: number
   diagnostics?: Diagnostics
+  lastDay?: LastDay
+}
+
+export interface DayStop {
+  from: number
+  to: number
+  why: string
+}
+
+export interface LastDay {
+  since?: number
+  until?: number
+  worked_ms?: number
+  stops?: DayStop[]
 }
 
 export interface AppUsage {

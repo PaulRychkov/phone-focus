@@ -7,7 +7,7 @@ phone-focus records how the phone is actually used and ships it to the motivatio
 - Full event feed: every app resume/pause/stop, screen on/off, lock/unlock, shutdown/startup with millisecond timestamps, sent as `phone.activity.events` CloudEvents.
 - Backfill: the first run sends the last 7 days still kept by Android; afterwards a persisted cursor sends only new events, so periods when the app was killed are recovered on the next run.
 - Media sessions: what is playing in YouTube or any player (title, channel/artist, play/pause/stop, duration, position) through a notification listener.
-- Band sleep and workouts: sleep sessions with stages and exercise sessions from Health Connect, where Mi Fitness writes the Mi Band data. The last 7 days are read on every collection; a record is sent again only when the band app changes it.
+- Band sleep and workouts: sleep sessions with stages and exercise sessions (with heart rate and calories when the band app writes them) from Health Connect, where Mi Fitness writes the Mi Band data. The last 7 days are read on every collection; a record is sent again only when the band app changes it.
 - Fetching from the band: Mi Fitness passes data to Health Connect only while it is open, so phone-focus opens it for 90 seconds while the screen is off and returns to the home screen. It tries after waking up, during the day and before the evening report, at most twice per period and five times a day, and never while the phone is in use, during a call or in power saving mode. The result of every attempt is kept and sent with the diagnostics.
 - Body figures from Health Connect with their date and time: weight, height, body fat, lean, water and bone mass, basal metabolic rate, resting heart rate. 29 days back, or a year back when access to the history is granted. The permissions are optional.
 - Usage snapshots every 10 minutes (`phone.usage.snapshot`): per-app time for the last window and for today, launches, unlocks, current app, distracting time.
@@ -20,7 +20,7 @@ phone-focus records how the phone is actually used and ships it to the motivatio
 - The collection lives in a foreground service. Whatever brings the process up (an alarm, the 15-minute system job, the notification listener, a reboot, an app update) puts back the service, the next alarm and the job. A WebView page unloaded by the system is recreated when the window is opened and never takes the service down.
 - Why the process ended is read from Android (`ApplicationExitInfo`), written to the work log and sent with the heartbeat. ColorOS descriptions such as `o-kill(40)` are decoded (`internal/exits`): code 40 is a swipe from recents, other codes are reported as "the phone closed the app" with the number.
 - Diagnostics on the application page and in the heartbeat: the last stop and its meaning, when the battery exemption disappeared, the app standby bucket, when the app was updated and the phone booted. Android does not tell applications whether vendor autostart is on, so the "works without stops" and "works at night" checks are judged by what happened (`internal/background`): a stop counts only if it is later than the last visit to the battery and startup settings and later than the last update; an older one is mentioned as outdated and the check waits for an answer instead of showing a problem. A pause shorter than an hour is not a stop either: a phone that lies idle wakes applications rarely, and nothing is lost. Six hours without stops (a day after a counted stop) or a stop that the collection survived make the check fine. When the launcher was in front at the moment of the stop, the probable cause is clearing the recent apps, and the advice is to lock the card of the app, not to open the settings.
-- One main screen: a single status sentence ("everything works" or "attention needed: 2 permissions") with the moment of the last successful delivery, then only what is wrong, each row with an "Allow" or "Fix" action, then today's summary (screen time, unlocks, top applications, last sleep and workout when Health Connect has them) and one primary action, "Measure now". Sub-pages open through rows: permissions, delivery, work log, statistics and the application page. System back closes a dialog, then a sub-page, and only then leaves the application.
+- One main screen: a single status sentence ("everything works" or "attention needed: 2 permissions") with the moment of the last successful delivery, then only what is wrong, each row with an "Allow" or "Fix" action, then how many of the last 24 hours collection ran with what stopped it, today's summary (screen time, unlocks, top applications, last sleep and workout when Health Connect has them) and one primary action, "Measure now". Sub-pages open through rows: permissions, delivery, work log, statistics and the application page. System back closes a dialog, then a sub-page, and only then leaves the application.
 - Permissions page: every permission and setting the app depends on, with its state in words (needs fixing, check by hand, fine) and a button that opens the right settings page. The list is rechecked on every app open and every collection; a lost permission is written to the work log and reported to the bot.
 - Delivery page: queue size, last error in plain Russian, per-type delivery and collection times, the address form (the token is hidden until "Show") and "Send now".
 - Work log (`worklog.jsonl`, rotated at 512 KB into one `.1` file): each collection run, what was read and sent, HTTP errors, rejected payloads, permission changes, service restarts. Shown in the app with day headers and times, technical error text translated, an "only problems" filter, and exportable through the share sheet.
@@ -35,6 +35,7 @@ internal/stream/   Go: usage journal and media lines to activity events, batchin
 internal/usage/    Go: sessions, categories, 10-minute and daily snapshot
 internal/publish/  Go: CloudEvents envelope, HTTPS sender, disk outbox
 internal/exits/    Go: meaning of vendor process exit descriptions
+internal/uptime/   Go: hours worked in the last day and the cause of every stop, from the work log
 internal/state/    Go: snapshot sequence, last signature, activity cursor, delivery and collection times
 internal/worklog/  Go: rotating JSON-lines work log
 frontend/          React 18 + TypeScript + Vite + Tailwind UI, built into a single HTML file for the WebView
@@ -43,6 +44,7 @@ frontend/src/screens/  main screen, permissions, delivery, work log, statistics,
 frontend/src/hooks/    one data hook over the Kotlin bridge, navigation stack with system back
 frontend/src/fonts/    Inter variable (latin and cyrillic) with its OFL licence
 uitest/            Playwright UI tests: a fake bridge is injected into the built page
+android/collect/   Kotlin: Health Connect and usage stats readers, shared with the chat app of motivation-bot
 android/app/       Kotlin: application start, sampler service, exit history, diagnostics, home screen widget, band fetching, watchdog job, permission checks, media watcher, Health Connect reader, boot receiver, WebView activity
 deploy/            build script, legacy relay
 ```
@@ -82,7 +84,7 @@ All data goes to `POST {url}/ingest/v1/phone-usage` as CloudEvents 1.0 with `sou
 
 Kinds: `app_resumed`, `app_paused`, `app_stopped`, `screen_on`, `screen_off`, `locked`, `unlocked`, `shutdown`, `startup`, `media`, `sleep`, `workout`, `body`.
 
-Band records carry the session start in `t`, its `end`, the Health Connect `record_id` and `modified_ms`, sleep `stages` and the workout `exercise`:
+Band records carry the session start in `t`, its `end`, the Health Connect `record_id` and `modified_ms`, sleep `stages` and the workout `exercise`, `hr_avg`, `hr_min`, `hr_max`, `kcal`, `active_kcal`:
 
 ```json
 {"t":"2026-12-08T18:40:00.000Z","kind":"sleep","package":"com.mi.health","label":"Mi Fitness","end":"2026-12-09T01:35:00.000Z","record_id":"8c1…","modified_ms":1796700000000,"stages":[{"start":"2026-12-08T18:40:00.000Z","end":"2026-12-08T20:00:00.000Z","stage":"deep"}]}
@@ -93,6 +95,8 @@ Band records carry the session start in `t`, its `end`, the Health Connect `reco
 A body figure names its measure in `title`: `weight`, `lean`, `water`, `bone` (kg), `height` (cm), `fat` (%), `bmr` (kcal a day), `resting_hr` (beats a minute).
 
 Stages are `awake`, `awake_in_bed`, `light`, `deep`, `rem`, `sleeping`, `out_of_bed`. The server replaces a stored record when the same `record_id` arrives again.
+
+`phone.chat.sync` is sent by the chat app after it has collected the same data itself: `app_version`, `health` and `usage` (`ok`, `ask`, `unavailable` or `failed`) and the last `error`.
 
 `phone.app.heartbeat` is sent directly after each collection, bypassing the queue:
 

@@ -22,7 +22,7 @@ export function Today({ snapshot, checks }: TodayProps) {
     <>
       <Section title="Сегодня" bare>
         {empty ? (
-          <Empty title="Данных за сегодня пока нет" text="Замер выполняется раз в 10 минут." />
+          <Empty title="Данных за сегодня пока нет" text="Появятся после первого замера." />
         ) : (
           <Card>
             <ScreenFigure seconds={total} unlocks={snapshot.today.unlocks} />

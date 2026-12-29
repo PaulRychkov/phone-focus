@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { BarChart3, ScrollText, Send, Settings, ShieldCheck } from 'lucide-react'
-import { bridge } from '../bridge'
+import { bridge, type LastDay } from '../bridge'
 import { assess, type Assessment, type Fact, type Fix } from '../assess'
 import { queueText } from '../derive'
-import { countOf } from '../format'
+import { countOf, formatDuration, formatMoment, formatTime } from '../format'
 import type { FocusData } from '../hooks/useFocusData'
 import type { PageId } from '../hooks/useNavigation'
 import { AppBar, Button, Card, Notice, Row, Skeleton, StateIcon } from '../ui'
@@ -109,6 +109,42 @@ function Hero({ assessment, go, open }: HeroProps) {
   )
 }
 
+const WHOLE_DAY_MS = 24 * 60 * 60 * 1000
+const SHOWN_STOPS = 3
+
+const unbroken = (seconds: number) => formatDuration(seconds).replace(/ (?=ч|мин|с$)/g, '\u00a0')
+
+function DayCard({ day }: { day: LastDay | undefined }) {
+  if (!day?.until || !day.since) return null
+  const span = day.until - day.since
+  const worked = (day.worked_ms ?? 0) < 60_000 ? '0\u00a0ч' : unbroken((day.worked_ms ?? 0) / 1000)
+  const title =
+    span >= WHOLE_DAY_MS - 60_000
+      ? `За сутки Focus работал ${worked} из 24\u00a0ч`
+      : `С ${formatMoment(day.since)} Focus работал ${worked} из ${unbroken(span / 1000)}`
+  const stops = day.stops ?? []
+  const shown = [...stops]
+    .sort((a, b) => b.to - b.from - (a.to - a.from))
+    .slice(0, SHOWN_STOPS)
+    .sort((a, b) => a.from - b.from)
+  return (
+    <Card className="mt-4" data-testid="last-day">
+      <p className="px-4 pt-4 text-body font-medium" data-testid="last-day-title">
+        {title}
+      </p>
+      <ul className="px-4 pb-4 pt-1 text-secondary text-muted">
+        {shown.length === 0 && <li>Без остановок</li>}
+        {shown.map((stop) => (
+          <li key={stop.from}>
+            {formatTime(stop.from)}–{formatTime(stop.to)}: {stop.why}
+          </li>
+        ))}
+        {stops.length > shown.length && <li>и ещё {countOf(stops.length - shown.length, ['остановка', 'остановки', 'остановок'])}</li>}
+      </ul>
+    </Card>
+  )
+}
+
 function permissionsHint({ fixes, facts }: Assessment): string {
   if (fixes.length > 0) return `Исправить: ${fixes.length}`
   return facts.some((fact) => fact.quiet) ? 'Проверяется' : 'Всё в порядке'
@@ -117,7 +153,8 @@ function permissionsHint({ fixes, facts }: Assessment): string {
 function HomeBody({ data, open, refresh }: HomeProps & { data: FocusData }) {
   const { status, snapshot, checks, delivery, connected } = data
   const [measuring, setMeasuring] = useState(false)
-  const assessment = assess({ checks, delivery, snapshot, connected })
+  const assessment = assess({ checks, delivery, snapshot, connected, lastDay: status.lastDay })
+  const stopped = (status.lastDay?.stops?.length ?? 0) > 0
   const measure = () => {
     if (measuring) return
     setMeasuring(true)
@@ -140,6 +177,8 @@ function HomeBody({ data, open, refresh }: HomeProps & { data: FocusData }) {
       )}
       <Hero assessment={assessment} go={go} open={open} />
 
+      {stopped && <DayCard day={status.lastDay} />}
+
       <Card className="mt-4" data-testid="facts">
         {connected && (
           <div role="list">
@@ -154,6 +193,8 @@ function HomeBody({ data, open, refresh }: HomeProps & { data: FocusData }) {
           </Button>
         </div>
       </Card>
+
+      {!stopped && <DayCard day={status.lastDay} />}
 
       <Today snapshot={snapshot} checks={checks} />
 

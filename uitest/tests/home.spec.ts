@@ -248,3 +248,32 @@ test('band data passed on recently: nothing about the band on the day', async ({
   await expect(page.getByTestId('band-stale')).toHaveCount(0)
   await expect(page.getByTestId('status')).toHaveText('Всё работает')
 })
+
+test('the home screen says how many hours of the last day Focus worked and what stopped it', async ({ page }) => {
+  await launch(page, 'autostartOff')
+  await expect(page.getByTestId('last-day-title')).toHaveText('За сутки Focus работал 14 ч 1 мин из 24 ч')
+  await expect(page.getByTestId('last-day')).toContainText('01:35–09:10: смахнули из недавних')
+  await expect(page.getByTestId('last-day')).toContainText('11:06–13:30: телефон не давал работать')
+  const card = await page.getByTestId('last-day').boundingBox()
+  const facts = await page.getByTestId('facts').boundingBox()
+  expect(card?.y ?? 0).toBeLessThan(facts?.y ?? 0)
+  await expect(page.getByTestId('fix-steps')).toContainText('Смахните Focus из недавних и не открывайте полчаса')
+  await shot(page, 'home-last-day', true)
+})
+
+test('a stop during the day is not hidden behind "everything works" even when the settings look right', async ({ page }) => {
+  await launch(page, 'stoppedToday')
+  await expect(page.getByTestId('status')).toHaveText('Focus останавливался за сутки')
+  await expect(page.getByTestId('summary')).toHaveText('Остановок за сутки: 2.')
+  await expect(page.getByTestId('last-day')).toContainText('01:35–09:10: смахнули из недавних')
+  await expect(page.getByTestId('fact-background-word')).toHaveText('Прерывалась')
+  await expect(page.getByTestId('last-day')).toContainText('11:06–13:30: телефон не давал работать')
+  await shot(page, 'home-stopped-today', true)
+})
+
+test('a day without stops says so below the facts', async ({ page }) => {
+  await launch(page, 'healthy')
+  await expect(page.getByTestId('last-day-title')).toHaveText('За сутки Focus работал 23 ч 50 мин из 24 ч')
+  await expect(page.getByTestId('last-day')).toContainText('Без остановок')
+  await expect(page.getByText('Замер раз в 10 минут')).toHaveCount(0)
+})

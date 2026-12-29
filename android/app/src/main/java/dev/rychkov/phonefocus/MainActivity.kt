@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.os.SystemClock
 import android.os.Process
 import android.provider.Settings
 import android.webkit.JavascriptInterface
@@ -236,6 +237,12 @@ class MainActivity : Activity() {
             }
         }
 
+        private fun lastDay(): JSONObject = runCatching {
+            val now = System.currentTimeMillis()
+            val boot = now - SystemClock.elapsedRealtime()
+            JSONObject(Focus.lastDay(now, boot, Exits.json(this@MainActivity).toString()))
+        }.getOrDefault(JSONObject())
+
         private fun status(): String {
             val power = getSystemService(Context.POWER_SERVICE) as PowerManager
             val saved = prefs()
@@ -263,6 +270,7 @@ class MainActivity : Activity() {
                 .put("summary", Focus.summary())
                 .put("pending", Focus.pending())
                 .put("diagnostics", Diagnostics.json(this@MainActivity) { it })
+                .put("lastDay", lastDay())
                 .toString()
         }
 

@@ -36,7 +36,7 @@ export const isPhoneSetting = (check: Check): boolean => PHONE_SETTINGS.has(chec
 export const isDataNote = (check: Check): boolean => DATA_NOTES.has(check.id)
 
 export function checkGroup(check: Check): CheckGroup {
-  if (check.id === 'band_fetch' && check.state !== 'ok') return 'note'
+  if (check.id === 'band_fetch' && check.state === 'unknown') return 'note'
   if (BACKGROUND_CHECKS.has(check.id) || OPTIONAL_EXTRAS.has(check.id)) return 'background'
   if (QUIET_WHEN_OK.has(check.id)) return 'running'
   return 'access'

@@ -279,9 +279,22 @@ function logEntries(): LogFixture[] {
 
 const dayApps = APPS.map(toApp)
 
+const dayOf = (worked: number, stops: { from: string; to: string; why: string }[] = []) => ({
+  since: ago(24 * 60),
+  until: NOW,
+  worked_ms: worked * MINUTE,
+  stops: stops.map((stop) => ({ from: Date.parse(stop.from), to: Date.parse(stop.to), why: stop.why })),
+})
+
+const brokenDay = () =>
+  dayOf(24 * 60 - 455 - 144, [
+    { from: at(15, '01:35'), to: at(15, '09:10'), why: 'смахнули из недавних' },
+    { from: at(15, '11:06'), to: at(15, '13:30'), why: 'телефон не давал работать' },
+  ])
+
 export function healthy(): Scenario {
   return {
-    status: { ...baseStatus },
+    status: { ...baseStatus, lastDay: dayOf(24 * 60 - 10) },
     snapshot: snapshotOf(dayApps),
     checks: healthyChecks(),
     delivery: { ...baseDelivery },
@@ -370,9 +383,14 @@ export function longApplicationNames(): Scenario {
   }
 }
 
+export function stoppedToday(): Scenario {
+  return { ...healthy(), status: { ...baseStatus, lastDay: brokenDay() } }
+}
+
 export function autostartOff(): Scenario {
   return {
     ...healthy(),
+    status: { ...baseStatus, lastDay: brokenDay() },
     checks: withChecks(
       {
         autostart: {
@@ -487,6 +505,7 @@ export const scenarios = {
   unverified,
   settingsSeen,
   autostartOff,
+  stoppedToday,
   cleanedUp,
   nightOff,
   collectionStopped,

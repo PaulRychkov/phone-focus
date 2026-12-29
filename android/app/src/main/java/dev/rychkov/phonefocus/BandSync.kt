@@ -286,7 +286,11 @@ object BandSync {
         }
         return Checks.Check(
             CHECK_ID, "Забирать данные с браслета самому",
-            if (cause.isEmpty()) Checks.OK else Checks.UNKNOWN,
+            when (cause) {
+                "" -> Checks.OK
+                "permission" -> Checks.WARN
+                else -> Checks.UNKNOWN
+            },
             detail, if (cause == "permission") "Разрешить" else "", false, cause = cause,
         )
     }

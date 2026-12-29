@@ -14,7 +14,7 @@ export function Stats({ data }: { data: FocusData }) {
   const today = data.snapshot?.today
   const apps = today ? appsByTime(today.apps) : []
   if (!today || (today.total_foreground_seconds === 0 && apps.length === 0)) {
-    return <Empty title="Данных за сегодня пока нет" text="Замер выполняется раз в 10 минут." />
+    return <Empty title="Данных за сегодня пока нет" text="Появятся после первого замера." />
   }
   const rows = categoryRows(apps)
   const distracting = distractingShare(rows)
