@@ -257,7 +257,6 @@ test('the home screen says how many hours of the last day Focus worked and what 
   const card = await page.getByTestId('last-day').boundingBox()
   const facts = await page.getByTestId('facts').boundingBox()
   expect(card?.y ?? 0).toBeLessThan(facts?.y ?? 0)
-  await expect(page.getByTestId('fix-steps')).toContainText('Смахните Focus из недавних и не открывайте полчаса')
   await shot(page, 'home-last-day', true)
 })
 

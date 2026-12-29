@@ -42,6 +42,7 @@ object HealthReader {
     val heartRate = HealthPermission.getReadPermission(HeartRateRecord::class)
     val totalCalories = HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class)
     val activeCalories = HealthPermission.getReadPermission(ActiveCaloriesBurnedRecord::class)
+    val background = HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
 
     class Figure(val time: Instant, val value: Double, val metadata: Metadata)
 
