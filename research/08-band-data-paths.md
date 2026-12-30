@@ -124,7 +124,7 @@ Attempt:
 - 90 seconds later (exact alarm, no wake lock): start the home screen only if the phone is still locked, then run `HealthSync.collect` with the steps and heart rate probe.
 - Result is one of: delivered (band write time advanced), opened without data (an activity event of the band app, no write), no trace (neither: the start was blocked, or the activity was never resumed).
 
-Limits: one successful attempt and at most two attempts per window, 45 minutes apart, five a day. No attempt when the permission is missing, the option is off, Mi Fitness is absent or was in front during the last 30 minutes, a call is active, or power saving is on. Never while the phone is unlocked.
+Limits: nothing is tried once new band data has arrived inside the current window. In the two hours after waking and from 21:00 to 22:00: at most two attempts, 45 minutes apart. Through the rest of the day after waking: once nothing new has arrived for two hours, and no more often than every two hours. Twelve attempts a day at most. No attempt when the permission is missing, the option is off, Mi Fitness is absent or was in front during the last 30 minutes, a call is active, or power saving is on. Never while the phone is unlocked.
 
 Visible fallback, off by default and switched on only by the owner: after two silent failures in one window, on `ACTION_USER_PRESENT` show a notice, open Mi Fitness, and after 30 seconds return to the home screen if Mi Fitness is still in front.
 
@@ -134,7 +134,7 @@ Texts (to be written in the app's language): a permission row "Fetch band data b
 
 ### Diagnostics to add to the health status
 
-Band app package (`com.xiaomi.wearable` or the China build `com.mi.health`), last band write, last time Mi Fitness was in front, whether it holds an ongoing notification (seen by `MediaWatcher`), the last ten attempts with window, mode and result.
+Band app package (`com.xiaomi.wearable` or the China build `com.mi.health`), last band write, last time Mi Fitness was in front, whether it holds an ongoing notification (seen by `MediaWatcher`), the last twenty-four attempts with window, mode and result.
 
 ### Files and size
 

@@ -173,7 +173,7 @@ object BandSync {
 
     private fun windowWord(window: String) = when (window) {
         "wake" -> "после подъёма"
-        "training" -> "после тренировки"
+        "day", "training" -> "по ходу дня"
         else -> "перед вечерним отчётом"
     }
 

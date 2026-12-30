@@ -14,7 +14,7 @@ import org.json.JSONObject
 
 object BandApp {
     private const val ATTEMPTS = "band_attempts"
-    private const val KEPT = 10
+    private const val KEPT = 24
     private const val SEEN_LOOKBACK_MS = 2L * 60 * 60 * 1000
 
     private val PACKAGES = listOf("com.xiaomi.wearable", "com.mi.health")

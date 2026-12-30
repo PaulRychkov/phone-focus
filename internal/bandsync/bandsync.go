@@ -6,9 +6,9 @@ const (
 	TriggerScreenOff = "screen_off"
 	TriggerCycle     = "cycle"
 
-	WindowWake     = "wake"
-	WindowTraining = "training"
-	WindowEvening  = "evening"
+	WindowWake    = "wake"
+	WindowDay     = "day"
+	WindowEvening = "evening"
 
 	Delivered = "delivered"
 	Empty     = "empty"
@@ -18,7 +18,9 @@ const (
 
 const (
 	perWindow    = 2
-	perDay       = 5
+	perDay       = 12
+	rhythm       = 2 * time.Hour
+	idleStart    = 30 * time.Minute
 	retryGap     = 45 * time.Minute
 	recentlySeen = 30 * time.Minute
 	lastCycle    = 15 * time.Minute
@@ -63,6 +65,7 @@ type span struct {
 	name  string
 	open  time.Time
 	close time.Time
+	gap   time.Duration
 }
 
 func Outcome(before, written int64, seen, refused bool) string {
@@ -118,26 +121,23 @@ func refusal(facts Facts, current span, inWindow bool, now time.Time, loc *time.
 	case facts.Seen > 0 && facts.Now-facts.Seen < recentlySeen.Milliseconds():
 		return "band_app_recent"
 	}
-	today, inThisWindow, latest := 0, 0, int64(0)
+	today, tries, latest := 0, 0, int64(0)
 	for _, a := range facts.Attempts {
 		if !sameDay(time.UnixMilli(a.At).In(loc), now) {
 			continue
 		}
 		today++
-		if a.Window != current.name {
-			continue
+		if a.Window == current.name && a.At >= current.open.UnixMilli() {
+			tries++
 		}
-		inThisWindow++
-		if a.At > latest {
-			latest = a.At
-		}
+		latest = max(latest, a.At)
 	}
 	switch {
 	case today >= perDay:
 		return "day_limit"
-	case inThisWindow >= perWindow:
+	case tries >= perWindow:
 		return "window_limit"
-	case latest > 0 && facts.Now-latest < retryGap.Milliseconds():
+	case latest > 0 && facts.Now-latest < current.gap.Milliseconds():
 		return "too_soon"
 	case facts.Trigger != TriggerScreenOff && current.close.Sub(now) > lastCycle:
 		return "waiting_screen_off"
@@ -155,17 +155,27 @@ func windowAt(facts Facts, now time.Time, loc *time.Location) (span, bool) {
 			wake = woke
 		}
 	}
-	training, evening, report := at(8, 50), at(21, 0), at(22, 0)
 	for _, w := range []span{
-		{WindowWake, wake, training},
-		{WindowTraining, training, evening},
-		{WindowEvening, evening, report},
+		{WindowEvening, at(21, 0), at(22, 0), retryGap},
+		{WindowWake, wake, wake.Add(rhythm), retryGap},
+		dayWindow(facts, wake, now),
 	} {
 		if !now.Before(w.open) && now.Before(w.close) {
 			return w, true
 		}
 	}
 	return span{}, false
+}
+
+func dayWindow(facts Facts, wake, now time.Time) span {
+	if now.Before(wake) {
+		return span{}
+	}
+	overdue := time.UnixMilli(facts.Written).Add(rhythm + idleStart)
+	if overdue.Before(now) {
+		overdue = now.Add(time.Minute)
+	}
+	return span{WindowDay, now.Add(-rhythm), overdue, rhythm}
 }
 
 func settle(facts Facts) []Attempt {

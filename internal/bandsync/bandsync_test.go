@@ -28,9 +28,10 @@ func TestWindows(t *testing.T) {
 		{"woke early", at(25, 6, 5), at(25, 6, 0), WindowWake, true},
 		{"yesterday wake ignored", at(25, 6, 5), at(24, 6, 0), "", false},
 		{"night unlock ignored", at(25, 4, 0), at(25, 3, 0), "", false},
-		{"training", at(25, 9, 0), 0, WindowTraining, true},
+		{"the day", at(25, 9, 0), 0, WindowDay, true},
 		{"evening", at(25, 21, 5), 0, WindowEvening, true},
-		{"after report", at(25, 22, 0), 0, "", false},
+		{"after report", at(25, 22, 0), 0, WindowDay, true},
+		{"woke late", at(25, 11, 0), at(25, 10, 48), WindowWake, true},
 	}
 	for _, c := range cases {
 		facts := ready(c.now)
@@ -73,29 +74,37 @@ func TestRefusals(t *testing.T) {
 
 func TestLimits(t *testing.T) {
 	facts := ready(at(25, 10, 0))
-	facts.Attempts = []Attempt{{At: at(25, 9, 30), Window: WindowTraining, Result: Blocked}}
+	facts.Attempts = []Attempt{{At: at(25, 9, 30), Window: WindowDay, Result: Blocked}}
 	if got := Judge(facts, zone); got.Reason != "too_soon" {
 		t.Errorf("after 30 minutes: %q", got.Reason)
 	}
 	facts.Now = at(25, 10, 15)
-	if got := Judge(facts, zone); !got.Try {
-		t.Errorf("after 45 minutes: %q", got.Reason)
+	if got := Judge(facts, zone); got.Reason != "too_soon" {
+		t.Errorf("after 45 minutes in the day: %q", got.Reason)
 	}
-	facts.Attempts = append(facts.Attempts, Attempt{At: at(25, 10, 15), Window: WindowTraining, Result: Empty})
-	facts.Now = at(25, 15, 0)
-	if got := Judge(facts, zone); got.Reason != "window_limit" {
-		t.Errorf("third in window: %q", got.Reason)
+	facts.Now = at(25, 11, 30)
+	if got := Judge(facts, zone); !got.Try {
+		t.Errorf("two hours later: %q", got.Reason)
+	}
+	morning := ready(at(25, 8, 30))
+	morning.Attempts = []Attempt{{At: at(25, 7, 0), Window: WindowWake, Result: Blocked}}
+	if got := Judge(morning, zone); !got.Try {
+		t.Errorf("second after waking: %q", got.Reason)
+	}
+	morning.Attempts = append(morning.Attempts, Attempt{At: at(25, 7, 45), Window: WindowWake, Result: Empty})
+	if got := Judge(morning, zone); got.Reason != "window_limit" {
+		t.Errorf("third after waking: %q", got.Reason)
 	}
 	facts.Now = at(25, 21, 0)
 	if got := Judge(facts, zone); !got.Try {
 		t.Errorf("next window: %q", got.Reason)
 	}
 	facts.Attempts = nil
-	for i := 0; i < 5; i++ {
+	for i := 0; i < perDay; i++ {
 		facts.Attempts = append(facts.Attempts, Attempt{At: at(25, 7, i), Window: WindowWake, Result: Blocked})
 	}
 	if got := Judge(facts, zone); got.Reason != "day_limit" {
-		t.Errorf("sixth of the day: %q", got.Reason)
+		t.Errorf("one too many in a day: %q", got.Reason)
 	}
 	facts.Now = at(26, 10, 0)
 	if got := Judge(facts, zone); !got.Try {
@@ -105,14 +114,18 @@ func TestLimits(t *testing.T) {
 
 func TestCycleOnlyAtTheEndOfAWindow(t *testing.T) {
 	for now, try := range map[int64]bool{
-		at(25, 10, 0):  false,
-		at(25, 20, 44): false,
-		at(25, 20, 45): true,
-		at(25, 8, 40):  true,
+		at(25, 7, 20):  false,
+		at(25, 8, 50):  true,
+		at(25, 15, 5):  false,
+		at(25, 15, 20): true,
+		at(25, 21, 30): false,
 		at(25, 21, 50): true,
 	} {
 		facts := ready(now)
 		facts.Trigger = TriggerCycle
+		if now > at(25, 12, 0) {
+			facts.Written = at(25, 13, 0)
+		}
 		if got := Judge(facts, zone); got.Try != try {
 			t.Errorf("%s: try %v reason %q", time.UnixMilli(now).In(zone).Format("15:04"), got.Try, got.Reason)
 		}
@@ -148,7 +161,7 @@ func TestASilentAttemptIsNotCalledARefusal(t *testing.T) {
 
 func TestLateWriteCountsForTheAttempt(t *testing.T) {
 	facts := ready(at(25, 10, 0))
-	facts.Attempts = []Attempt{{At: at(25, 9, 0), Window: WindowTraining, Result: Empty, Before: at(24, 20, 0)}}
+	facts.Attempts = []Attempt{{At: at(25, 9, 0), Window: WindowDay, Result: Empty, Before: at(24, 20, 0)}}
 	facts.Written = at(25, 9, 5)
 	got := Judge(facts, zone)
 	if got.Attempts[0].Result != Delivered || got.Reason != "satisfied" || got.Last != "последняя попытка 25.12 09:00: данные пришли" {
@@ -165,11 +178,11 @@ func TestNudge(t *testing.T) {
 	if Judge(facts, zone).Nudge {
 		t.Error("nothing tried yet")
 	}
-	facts.Attempts = []Attempt{{At: at(25, 9, 0), Window: WindowTraining, Result: Blocked}}
+	facts.Attempts = []Attempt{{At: at(25, 9, 0), Window: WindowDay, Result: Blocked}}
 	if Judge(facts, zone).Nudge {
 		t.Error("one failure")
 	}
-	facts.Attempts = append(facts.Attempts, Attempt{At: at(25, 9, 50), Window: WindowTraining, Result: Empty})
+	facts.Attempts = append(facts.Attempts, Attempt{At: at(25, 9, 50), Window: WindowDay, Result: Empty})
 	if !Judge(facts, zone).Nudge {
 		t.Error("two failures")
 	}
@@ -185,5 +198,47 @@ func TestNudge(t *testing.T) {
 	facts = ready(at(25, 21, 0))
 	if !Judge(facts, zone).Nudge {
 		t.Error("silent for a day")
+	}
+}
+
+func TestASilentBandStillGetsItsEveningAttempt(t *testing.T) {
+	for _, trigger := range []string{TriggerScreenOff, TriggerCycle} {
+		for _, woke := range []int64{at(25, 5, 0), at(25, 7, 0), at(25, 11, 30)} {
+			facts := ready(woke)
+			facts.Trigger, facts.Woke = trigger, woke
+			total, evening, latest := 0, 0, int64(0)
+			for now := woke; now < at(26, 0, 0); now += time.Minute.Milliseconds() {
+				facts.Now = now
+				got := Judge(facts, zone)
+				if !got.Try {
+					continue
+				}
+				if got.Window == WindowDay && latest > 0 && now-latest < rhythm.Milliseconds() {
+					t.Errorf("%s: asked again after %v", trigger, time.Duration(now-latest)*time.Millisecond)
+				}
+				if got.Window == WindowEvening {
+					evening++
+				}
+				total, latest = total+1, now
+				facts.Attempts = append(got.Attempts, Attempt{At: now, Window: got.Window, Result: Empty, Before: facts.Written})
+			}
+			if evening == 0 || total > perDay {
+				t.Errorf("%s, woke %s: %d attempts, %d in the evening", trigger, time.UnixMilli(woke).In(zone).Format("15:04"), total, evening)
+			}
+		}
+	}
+}
+
+func TestAWorkoutInTheMiddleOfTheDayIsFetchedTheSameDay(t *testing.T) {
+	facts := ready(at(29, 16, 30))
+	facts.Woke = at(29, 9, 50)
+	facts.Written = at(29, 13, 2)
+	facts.Attempts = []Attempt{{At: at(29, 9, 55), Window: WindowWake, Result: Delivered}}
+	if got := Judge(facts, zone); !got.Try || got.Window != WindowDay {
+		t.Errorf("the morning delivery hides the workout of the day: %q %q", got.Window, got.Reason)
+	}
+	facts.Now = at(29, 14, 30)
+	if got := Judge(facts, zone); got.Reason != "satisfied" {
+		t.Errorf("asked again too early: %q", got.Reason)
 	}
 }
