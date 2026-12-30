@@ -1,5 +1,6 @@
 import { bridge, type Check, type Snapshot } from '../bridge'
-import { appsByTime, healthFacts, leadSentence } from '../derive'
+import { bandSilence } from '../assess'
+import { appsByTime, healthFacts } from '../derive'
 import { formatDuration } from '../format'
 import { Bar, Button, Card, Empty, Row, Section } from '../ui'
 import { ScreenFigure } from './ScreenFigure'
@@ -51,7 +52,7 @@ export function Today({ snapshot, checks }: TodayProps) {
             <Row
               data-testid="band-stale"
               title="Новые данные ещё на браслете"
-              secondary={leadSentence(band)}
+              secondary={bandSilence(band)}
               below={
                 <div className="px-4 pb-3">
                   <Button size="sm" onClick={() => bridge.openCheck(band.id)}>

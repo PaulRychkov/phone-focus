@@ -66,6 +66,20 @@ export function formatMoment(value: number, now = Date.now()): string {
   return `${label.toLowerCase()} в ${time}`
 }
 
+export function formatSince(at: number, now = Date.now()): string {
+  const moment = formatMoment(at, now)
+  return `${moment.startsWith('вчера') ? 'со' : 'с'} ${moment}`
+}
+
+export function formatSpan(from: number, to: number, now = Date.now()): string {
+  const day = dayLabel(from, now)
+  const prefix = day === 'Сегодня' ? '' : `${day.toLowerCase()} `
+  const sameDay = dayKey(from) === dayKey(to)
+  const endsToday = dayLabel(to, now) === 'Сегодня'
+  if (sameDay || endsToday) return `${prefix}${formatTime(from)}–${formatTime(to)}`
+  return `${prefix}${formatTime(from)} – ${formatMoment(to, now)}`
+}
+
 export function formatAgo(ms?: number, now = Date.now()): string {
   if (!ms) return 'ни разу'
   const min = Math.round(Math.max(0, now - ms) / 60000)

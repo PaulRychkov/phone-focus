@@ -16,9 +16,16 @@ const GLYPHS: Record<Tone, string> = {
 
 const SIZES = { sm: 'h-6 w-6', lg: 'h-10 w-10' }
 
-export function StateIcon({ tone, size = 'sm' }: { tone: Tone; size?: keyof typeof SIZES }) {
+interface StateIconProps {
+  tone: Tone
+  size?: keyof typeof SIZES
+  inverted?: boolean
+}
+
+export function StateIcon({ tone, size = 'sm', inverted = false }: StateIconProps) {
+  const colors = inverted ? 'bg-surface text-accent' : `text-surface ${BACKGROUNDS[tone]}`
   return (
-    <span aria-hidden className={`inline-flex shrink-0 items-center justify-center rounded-full text-surface ${SIZES[size]} ${BACKGROUNDS[tone]}`}>
+    <span aria-hidden className={`inline-flex shrink-0 items-center justify-center rounded-full ${SIZES[size]} ${colors}`}>
       <svg viewBox="0 0 24 24" className="h-[70%] w-[70%]" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
         <path d={GLYPHS[tone]} />
       </svg>

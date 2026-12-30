@@ -14,7 +14,7 @@ const SECTIONS: Array<{ group: CheckGroup; title: string; note?: string; counted
   {
     group: 'background',
     title: 'Работа в фоне',
-    note: 'Android не показывает приложениям эти настройки, поэтому Focus судит по делу: останавливал ли телефон сбор после того, как вы их открывали.',
+    note: 'Android не даёт прочитать эти настройки, поэтому Focus смотрит, останавливался ли сбор.',
     counted: true,
   },
   { group: 'access', title: 'Доступ к данным', counted: true },
@@ -89,12 +89,12 @@ export function Permissions({ data, open, refresh }: PermissionsProps) {
     }
     const below = (
       <>
-        {steps(check)}
-        <div className={`flex flex-wrap gap-2 pb-3 ${INDENT}`}>
-          <Button size="sm" variant={check.id === primaryId ? 'filled' : 'tonal'} onClick={() => act(check)}>
+        <div className={`pb-3 ${INDENT}`}>
+          <Button size="sm" full variant={check.id === primaryId ? 'filled' : 'tonal'} onClick={() => act(check)}>
             {fixFor(check, delivery).action}
           </Button>
         </div>
+        {steps(check)}
       </>
     )
     return (
@@ -131,7 +131,7 @@ export function Permissions({ data, open, refresh }: PermissionsProps) {
           <StateIcon tone={problems.length === 0 ? 'ok' : problems.some((check) => check.state === 'missing') ? 'bad' : 'attention'} size="lg" />
           <div className="min-w-0 flex-1">
             <h2 className="break-words text-title" data-testid="permissions-verdict">
-              {problems.length === 0 ? (checks.some((check) => check.waiting) ? 'Исправлять нечего' : 'Всё в порядке') : `Нужно исправить: ${countOf(problems.length, ['пункт', 'пункта', 'пунктов'])}`}
+              {problems.length === 0 ? (checks.some((check) => check.waiting) ? 'Исправлять нечего' : 'Всё в порядке') : `Нужно исправить: ${countOf(problems.length, ['пункт', 'пункта', 'пунктов']).replace(' ', '\u00a0')}`}
             </h2>
             <p className="mt-1 break-words text-secondary text-muted">{groupStats}</p>
           </div>
@@ -155,7 +155,7 @@ export function Permissions({ data, open, refresh }: PermissionsProps) {
       })}
       <Section
         title="Если страница не открылась"
-        note="Откройте вручную: Настройки → Приложения → Focus → Использование батареи. Там включаются «Автозапуск» и «Разрешить фоновую активность»."
+        note="Открой вручную: Настройки → Приложения → Focus → Использование батареи."
       >
         <Row title="Сведения о приложении" chevron onClick={bridge.openAppDetails} data-testid="open-app-details" />
         <Row title="Список автозапуска" chevron onClick={() => bridge.openCheck('autostart')} data-testid="open-autostart-list" />

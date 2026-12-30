@@ -1,6 +1,7 @@
 import type { Check, Delivery, LastDay, Snapshot } from './bridge'
 import { explanation, isDataNote, isPhoneSetting, lastDeliveredAt, leadSentence } from './derive'
-import { formatAgo, formatMoment, sentence } from './format'
+import { formatAgo, formatMoment, formatSince, formatSpan, sentence } from './format'
+import { humanizeError } from './humanize'
 import type { PageId } from './hooks/useNavigation'
 import type { Tone } from './ui'
 
@@ -72,7 +73,11 @@ export interface AssessInput {
 
 const STOPS_BY_CHOICE = new Set(['телефон был выключен', 'выключили кнопкой'])
 
+const PHONE_STOPS = new Set(['телефон не давал работать', 'смахнули из недавних'])
+
 const stopsNotChosen = (lastDay: LastDay | undefined) => (lastDay?.stops ?? []).filter((stop) => !STOPS_BY_CHOICE.has(stop.why)).length
+
+const stoppedByPhone = (lastDay: LastDay | undefined) => (lastDay?.stops ?? []).some((stop) => PHONE_STOPS.has(stop.why))
 
 const find = (checks: Check[], id: string) => checks.find((check) => check.id === id)
 
@@ -97,15 +102,22 @@ export function openChecks(checks: Check[]): Check[] {
   return checks.filter(isOpen).sort((a, b) => rankOf(a) - rankOf(b) || priorityOf(a) - priorityOf(b))
 }
 
-const STAMP = /(\d{2})\.(\d{2}) (\d{2}):(\d{2})/
+const STAMP = /(\d{2})\.(\d{2}) (\d{2}):(\d{2})/g
 
-function stampOf(text: string, now: number): number {
-  const match = STAMP.exec(text)
-  if (!match) return 0
-  const [, day, month, hour, minute] = match
+function stampsOf(text: string, now: number): number[] {
   const year = new Date(now).getFullYear()
-  const at = new Date(year, Number(month) - 1, Number(day), Number(hour), Number(minute)).getTime()
-  return at > now + 60 * 60 * 1000 ? new Date(year - 1, Number(month) - 1, Number(day), Number(hour), Number(minute)).getTime() : at
+  return Array.from(text.matchAll(STAMP), ([, day, month, hour, minute]) => {
+    const inYear = (value: number) => new Date(value, Number(month) - 1, Number(day), Number(hour), Number(minute)).getTime()
+    const at = inYear(year)
+    return at > now + 60 * 60 * 1000 ? inYear(year - 1) : at
+  })
+}
+
+const stampOf = (text: string, now: number): number => stampsOf(text, now)[0] ?? 0
+
+const whenWas = (at: number, now: number) => {
+  const moment = formatMoment(at, now)
+  return /^\d/.test(moment) ? `в ${moment}` : moment
 }
 
 export function lastCycleAt(checks: Check[], snapshot: Snapshot | null, now: number): number {
@@ -141,7 +153,7 @@ function botFact({ delivery }: AssessInput, now: number): Fact {
     return { ...base, title: 'Адрес бота не задан', tone: 'bad', word: 'Не настроено', detail: 'Адрес бота или ID чата не заданы' }
   }
   const at = lastDeliveredAt(delivery)
-  const last = at ? `Последние данные: ${formatMoment(at, now)}, ${formatAgo(at, now)}` : 'Данные ещё не отправлялись'
+  const last = at ? `Последние данные: ${formatMoment(at, now)}` : 'Данные ещё не отправлялись'
   if (delivery.last_error) return { ...base, title: 'Данные не доходят до бота', tone: 'bad', word: 'Не доходят', detail: last }
   if (!at) return { ...base, title: 'Бот пока не получил данных', tone: 'unknown', word: 'Пока ничего', detail: last }
   if (now - at > STALE_DELIVERY_MS) return { ...base, title: 'Данные давно не приходили', tone: 'attention', word: 'Давно не было', detail: last }
@@ -171,7 +183,7 @@ function backgroundFact({ checks, lastDay }: AssessInput, headline?: string): Fa
   const broken = watched.filter((check) => check.state === 'missing')
   if (broken.length > 0) {
     const others = broken.filter((check) => check.id !== headline)
-    const detail = others.length > 0 ? sentence(phrases(others, BROKEN_PHRASES)) : 'Что сделать, сказано выше'
+    const detail = others.length > 0 ? sentence(phrases(others, BROKEN_PHRASES)) : ''
     return { ...base, title: 'Работа в фоне прерывалась', tone: 'bad', word: 'Прерывалась', detail }
   }
   const stops = stopsNotChosen(lastDay)
@@ -188,83 +200,94 @@ function backgroundFact({ checks, lastDay }: AssessInput, headline?: string): Fa
   return { ...base, title: 'Работа в фоне проверена', tone: 'ok', word: 'Работает', detail: 'Днём и ночью без остановок' }
 }
 
-const SETTINGS_OF_FOCUS = 'Откроется страница Focus: Приложения → Focus → Использование батареи.'
+const OPEN_BATTERY_PAGE = 'Открой «Использование батареи».'
+
+function stoppedSummary(check: Check, now: number): string {
+  if (check.cause === 'cleanup') return 'Остановил при очистке недавних.'
+  const [from, to] = stampsOf(check.detail, now)
+  if (from && to) return `Последний раз ${formatSpan(from, to, now)}.`
+  return from ? `Остановил ${whenWas(from, now)}.` : leadSentence(check)
+}
+
+export function bandSilence(check: Check, now = Date.now()): string {
+  const at = stampOf(check.detail, now)
+  return at ? `Mi Fitness молчит ${formatSince(at, now)}.` : leadSentence(check)
+}
 
 const lockFix = (check: Check): Fix => ({
   check,
   title: 'Телефон останавливал Focus',
-  text: leadSentence(check),
-  steps: [
-    'Откройте список недавних приложений и найдите карточку Focus.',
-    'В меню карточки выберите замок: очистка её больше не тронет.',
-    'Вернитесь сюда и нажмите «Карточка закреплена».',
-  ],
+  text: 'Остановил при очистке недавних.',
+  steps: ['Открой недавние и найди карточку Focus.', 'Повесь на неё замок, вернись и нажми кнопку.'],
   action: 'Карточка закреплена',
   bridgeId: 'recents_lock',
 })
 
-export function fixFor(check: Check, delivery: Delivery | null): Fix {
-  const happened = () => explanation(check, delivery)
+export function fixFor(check: Check, delivery: Delivery | null, now = Date.now()): Fix {
   switch (check.id) {
     case 'service':
-      return { check, title: 'Сбор остановлен', text: leadSentence(check), steps: [], action: 'Запустить сбор', bridgeId: 'service' }
+      return {
+        check,
+        title: 'Сбор остановлен',
+        text: check.detail.includes('остановлен системой') ? 'Телефон остановил фоновый сбор.' : leadSentence(check),
+        steps: [],
+        action: 'Запустить сбор',
+        bridgeId: 'service',
+      }
     case 'usage':
       return {
         check,
         title: 'Нет доступа к истории использования',
-        text: 'Без него Focus не видит экран, разблокировки и приложения.',
-        steps: ['В списке найдите Focus.', 'Включите «Разрешить доступ».'],
+        text: 'Без него не видно приложения.',
+        steps: ['Найди в списке Focus.', 'Включи «Разрешить доступ».'],
         action: 'Выдать доступ',
         bridgeId: 'usage',
       }
-    case 'server':
+    case 'server': {
+      const unset = delivery !== null && !delivery.configured
+      const reason = delivery?.last_error || delivery?.last_heartbeat_error
       return {
         check,
-        title: delivery && !delivery.configured ? 'Адрес бота не задан' : 'Данные не доходят до бота',
-        text: delivery ? explanation(check, delivery) : happened(),
+        title: unset ? 'Адрес бота не задан' : 'Данные не доходят до бота',
+        text: unset ? 'Укажи адрес и ID чата.' : reason ? sentence(humanizeError(reason)) : leadSentence(check),
         steps: [],
-        action: 'Открыть доставку',
+        action: 'Проверить отправку',
         page: 'delivery',
       }
-    case 'autostart':
+    }
+    case 'autostart': {
       if (check.cause === 'cleanup') return lockFix(check)
+      const untried = check.state === 'unknown'
       return {
         check,
-        title: check.state === 'unknown' ? 'Разрешите Focus работать в фоне' : 'Телефон останавливал Focus',
-        text:
-          check.state === 'unknown'
-            ? 'Без этого телефон может остановить сбор и не дать ему вернуться.'
-            : leadSentence(check),
-        steps:
-          check.state === 'unknown'
-            ? [SETTINGS_OF_FOCUS, 'Включите «Автозапуск» и «Разрешить фоновую активность».', 'Вернитесь в Focus: дальше он проверит себя сам.']
-            : [SETTINGS_OF_FOCUS, 'Проверьте, что включены «Автозапуск» и «Разрешить фоновую активность».'],
+        title: untried ? 'Разреши Focus работать в фоне' : 'Телефон останавливал Focus',
+        text: untried ? 'Иначе телефон остановит сбор.' : stoppedSummary(check, now),
+        steps: [OPEN_BATTERY_PAGE, `${untried ? 'Включи' : 'Проверь'} «Автозапуск» и «Разрешить фоновую активность».`],
         action: 'Открыть настройки Focus',
         bridgeId: 'background',
       }
-    case 'night':
+    }
+    case 'night': {
+      const untried = check.state === 'unknown'
+      const at = stampOf(check.detail, now)
       return {
         check,
-        title: check.state === 'unknown' ? 'Разрешите Focus работать ночью' : 'Ночью сбор прерывался',
-        text:
-          check.state === 'unknown'
-            ? 'Ночью Focus проверит себя сам, и утром здесь будет ответ.'
-            : leadSentence(check),
+        title: untried ? 'Разреши Focus работать ночью' : 'Ночью сбор прерывался',
+        text: untried ? 'Утром здесь будет ответ.' : at ? `Сбор прерывался ${whenWas(at, now)}.` : leadSentence(check),
         steps: [
-          'Откроются настройки батареи.',
-          check.state === 'unknown'
-            ? 'Дополнительные настройки → выключите «Оптимизация в режиме сна».'
-            : 'Дополнительные настройки → проверьте, что «Оптимизация в режиме сна» выключена.',
+          'Открой «Дополнительные настройки».',
+          `${untried ? 'Выключи' : 'Проверь, что выключена'} «Оптимизация в режиме сна».`,
         ],
         action: 'Открыть настройки батареи',
         bridgeId: 'night',
       }
+    }
     case 'battery':
       return {
         check,
         title: 'Батарея оптимизирует Focus',
-        text: 'Система будет усыплять и выгружать сбор.',
-        steps: ['Выберите «Не оптимизировать».'],
+        text: 'Система будет усыплять сбор.',
+        steps: ['Выбери «Не оптимизировать».'],
         action: 'Отключить оптимизацию',
         bridgeId: 'battery',
       }
@@ -272,8 +295,8 @@ export function fixFor(check: Check, delivery: Delivery | null): Fix {
       return {
         check,
         title: 'Фон запрещён',
-        text: 'Батарея Focus в режиме «Ограничено»: сбор в фоне не работает.',
-        steps: [SETTINGS_OF_FOCUS, 'Включите «Разрешить фоновую активность».'],
+        text: 'Батарея в режиме «Ограничено».',
+        steps: [OPEN_BATTERY_PAGE, 'Включи «Разрешить фоновую активность».'],
         action: 'Открыть настройки Focus',
         bridgeId: 'background',
       }
@@ -281,8 +304,8 @@ export function fixFor(check: Check, delivery: Delivery | null): Fix {
       return {
         check,
         title: 'Экономия трафика мешает сбору',
-        text: 'Пока она включена, в фоне ничего не уходит боту.',
-        steps: ['Разрешите передачу данных в фоне для Focus.'],
+        text: 'В фоне ничего не уходит боту.',
+        steps: ['Разреши Focus передавать данные в фоне.'],
         action: 'Разрешить передачу',
         bridgeId: 'data',
       }
@@ -290,8 +313,8 @@ export function fixFor(check: Check, delivery: Delivery | null): Fix {
       return {
         check,
         title: 'Нет доступа к уведомлениям',
-        text: 'Без него не видно, что играет, и сбор не просыпается от уведомлений.',
-        steps: ['Если Android пишет «Ограниченная настройка»: Сведения о приложении → ⋮ → «Разрешить ограниченные настройки».'],
+        text: 'Не видно, что играет.',
+        steps: ['Пишет «Ограниченная настройка»? Сведения о приложении → ⋮ → разрешить.'],
         action: 'Выдать доступ',
         bridgeId: 'listener',
       }
@@ -299,7 +322,7 @@ export function fixFor(check: Check, delivery: Delivery | null): Fix {
       return {
         check,
         title: 'Уведомления Focus выключены',
-        text: 'Значка фонового сбора не видно, и систему проще убедить выгрузить сбор.',
+        text: 'Значка фонового сбора не видно.',
         steps: [],
         action: 'Включить',
         bridgeId: 'notifications',
@@ -308,7 +331,7 @@ export function fixFor(check: Check, delivery: Delivery | null): Fix {
       return {
         check,
         title: 'Нет точных будильников',
-        text: 'Замеры будут сдвигаться, ночью — реже.',
+        text: 'Замеры будут сдвигаться.',
         steps: [],
         action: 'Разрешить',
         bridgeId: 'alarms',
@@ -317,8 +340,8 @@ export function fixFor(check: Check, delivery: Delivery | null): Fix {
       return {
         check,
         title: check.title,
-        text: happened(),
-        steps: ['Нажмите «Добавить на экран» и подтвердите.', 'Если окно не появилось: долгое нажатие на пустом месте экрана → «Виджеты» → Focus.'],
+        text: leadSentence(check),
+        steps: ['Нажми «Добавить на экран» и подтверди.', 'Нет окна? Долгое нажатие на экране → «Виджеты».'],
         action: 'Добавить на экран',
         bridgeId: 'widget',
       }
@@ -326,7 +349,7 @@ export function fixFor(check: Check, delivery: Delivery | null): Fix {
       return {
         check,
         title: 'Android может забрать разрешения',
-        text: 'Если долго не открывать приложение, система заберёт разрешения и остановит его.',
+        text: 'Если долго не открывать.',
         steps: [],
         action: 'Отключить',
         bridgeId: 'unused',
@@ -335,8 +358,8 @@ export function fixFor(check: Check, delivery: Delivery | null): Fix {
       return {
         check,
         title: check.title,
-        text: leadSentence(check),
-        steps: check.cause === 'off' ? [] : ['Включите «Разрешить отображение поверх других приложений» для Focus'],
+        text: check.cause === 'off' ? 'Выключено в настройках.' : 'Нет права открывать Mi Fitness.',
+        steps: check.cause === 'off' ? [] : ['Включи для Focus «Поверх других приложений».'],
         action: check.cause === 'off' ? 'Открыть настройки' : 'Разрешить',
         bridgeId: 'band_fetch',
         page: check.cause === 'off' ? 'app' : undefined,
@@ -345,7 +368,7 @@ export function fixFor(check: Check, delivery: Delivery | null): Fix {
       return {
         check,
         title: 'Данные браслета не передаются',
-        text: leadSentence(check),
+        text: 'Новые данные ещё на браслете.',
         steps: [],
         action: 'Открыть Mi Fitness',
         bridgeId: 'band_sync',
@@ -354,7 +377,7 @@ export function fixFor(check: Check, delivery: Delivery | null): Fix {
       return {
         check,
         title: check.title,
-        text: happened(),
+        text: leadSentence(check),
         steps: [],
         action: check.id.startsWith('health') ? 'Разрешить' : 'Открыть',
         bridgeId: check.id,
@@ -362,22 +385,25 @@ export function fixFor(check: Check, delivery: Delivery | null): Fix {
   }
 }
 
-function verdict(fixes: Fix[], facts: Fact[]): Pick<Assessment, 'tone' | 'headline' | 'summary'> {
+function verdict(fixes: Fix[], facts: Fact[], lastDay: LastDay | undefined): Pick<Assessment, 'tone' | 'headline' | 'summary'> {
   const top = fixes[0]
   if (top) return { tone: top.check.state === 'missing' ? 'bad' : 'attention', headline: top.title, summary: top.text }
   const unsettled = facts.find((fact) => fact.tone !== 'ok' && !fact.quiet)
+  if (unsettled?.id === 'background' && stoppedByPhone(lastDay)) {
+    return { tone: 'attention', headline: 'Телефон останавливал Focus', summary: 'Сейчас снова работает.' }
+  }
   if (unsettled) return { tone: unsettled.tone === 'bad' ? 'bad' : 'attention', headline: unsettled.title, summary: unsettled.detail + '.' }
   if (facts.some((fact) => fact.quiet)) {
-    return { tone: 'ok', headline: 'Сбор идёт', summary: 'Исправлять нечего. Работу в фоне Focus проверяет сам.' }
+    return { tone: 'ok', headline: 'Focus работает', summary: 'Фон проверяется сам.' }
   }
-  return { tone: 'ok', headline: 'Всё работает', summary: 'Сбор, доставка и работа в фоне в порядке.' }
+  return { tone: 'ok', headline: 'Focus работает', summary: '' }
 }
 
 export function assess(input: AssessInput, now = Date.now()): Assessment {
-  const fixes = input.connected ? openChecks(input.checks).map((check) => fixFor(check, input.delivery)) : []
+  const fixes = input.connected ? openChecks(input.checks).map((check) => fixFor(check, input.delivery, now)) : []
   const facts = [collectFact(input, now), botFact(input, now), backgroundFact(input, fixes[0]?.check.id)]
   if (!input.connected) {
     return { tone: 'unknown', headline: 'Открыто вне телефона', summary: 'Данных нет.', facts, fixes }
   }
-  return { ...verdict(fixes, facts), facts, fixes }
+  return { ...verdict(fixes, facts, input.lastDay), facts, fixes }
 }

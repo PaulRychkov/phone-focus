@@ -1,4 +1,5 @@
-import { Power, ShieldCheck } from 'lucide-react'
+import { useState } from 'react'
+import { ChevronDown, ChevronUp, Lightbulb, Power, ShieldCheck } from 'lucide-react'
 import { bridge, type CollectOption } from '../bridge'
 import { formatDate } from '../format'
 import type { FocusData } from '../hooks/useFocusData'
@@ -6,9 +7,9 @@ import type { PageId, TurnOffStep } from '../hooks/useNavigation'
 import { Button, Notice, Row, Section, StateIcon, SwitchTrack } from '../ui'
 
 const TIPS = [
-  'Закрепите Focus в списке недавних: долгое нажатие на карточку, «Закрепить».',
-  'Не нажимайте «Остановить» в сведениях о приложении: после этого Android не будит Focus до ручного запуска.',
-  'Настройки ColorOS иногда сбрасываются сами, поэтому раз в несколько дней заглядывайте в «Разрешения».',
+  'Закрепи Focus в недавних: долгое нажатие на карточку, «Закрепить».',
+  'Не нажимай «Остановить» в сведениях о приложении: сам Focus после этого не запустится.',
+  'ColorOS иногда сбрасывает настройки: раз в несколько дней заглядывай в «Разрешения».',
 ]
 
 const STANDBY: Record<string, string> = {
@@ -32,6 +33,8 @@ interface AppSettingsProps {
 
 export function AppSettings({ data, refresh, open, askTurnOff }: AppSettingsProps) {
   const { status } = data
+  const [tips, setTips] = useState(false)
+  const TipsChevron = tips ? ChevronUp : ChevronDown
   const facts = status.diagnostics
   const collect = (name: CollectOption, value: boolean) => {
     bridge.setOption(name, value)
@@ -54,7 +57,7 @@ export function AppSettings({ data, refresh, open, askTurnOff }: AppSettingsProp
         <Row
           leading={<StateIcon tone={status.on ? 'ok' : 'bad'} />}
           title={status.on ? 'Сбор идёт всегда' : 'Сбор выключен'}
-          secondary={status.on ? 'Закрытие окна и смахивание сбор не выключают.' : 'Откройте Focus заново, чтобы включить сбор.'}
+          secondary={status.on ? 'Выключить можно только кнопкой внизу.' : 'Открой Focus заново, чтобы включить.'}
         />
         <Row title="Версия" value={status.version ?? '—'} />
         {facts?.last_exit && (
@@ -85,13 +88,13 @@ export function AppSettings({ data, refresh, open, askTurnOff }: AppSettingsProp
           'events',
           'Все события телефона',
           status.collectEvents,
-          `Открытия приложений, экран и разблокировки с точным временем. ${cursorText(status.eventsCursor)}`,
+          `Приложения, экран и разблокировки. ${cursorText(status.eventsCursor)}`,
         )}
         {toggle(
           'media',
           'Что играет',
           status.collectMedia,
-          'Название видео или трека, канал, начало и пауза. Нужен доступ к уведомлениям.',
+          'Видео и музыка. Нужен доступ к уведомлениям.',
         )}
         {status.collectMedia && !status.notificationAccess && (
           <Notice
@@ -102,20 +105,18 @@ export function AppSettings({ data, refresh, open, askTurnOff }: AppSettingsProp
               </Button>
             }
           >
-            Если Android пишет «Ограниченная настройка»: сведения о приложении, меню ⋮, «Разрешить ограниченные
-            настройки», затем снова выдать доступ.
+            Пишет «Ограниченная настройка»? Сведения о приложении → ⋮ → разрешить, потом выдай доступ.
           </Notice>
         )}
         {toggle(
           'health',
           'Сон, тренировки и показатели тела',
           status.collectHealth,
-          'Из Health Connect, куда их пишет Mi Fitness: сон с фазами, тренировки за 7 дней, вес, рост, жир и другое.',
+          'Из Health Connect, куда их пишет Mi Fitness.',
         )}
         {status.collectHealth && (
           <Notice inCard>
-            В Mi Fitness: «Профиль», «Сторонние данные», Health Connect, «Подключить» и разрешить запись сна, тренировок,
-            веса и роста.
+            В Mi Fitness: «Профиль» → «Сторонние данные» → Health Connect → «Подключить».
           </Notice>
         )}
         {status.collectHealth &&
@@ -123,7 +124,7 @@ export function AppSettings({ data, refresh, open, askTurnOff }: AppSettingsProp
             'band',
             'Забирать с браслета самому',
             status.collectBand,
-            'Пока экран выключен, Focus открывает Mi Fitness. Нужно разрешение «Поверх других приложений».',
+            'При выключенном экране открывает Mi Fitness. Нужно «Поверх других приложений».',
           )}
       </Section>
 
@@ -138,11 +139,23 @@ export function AppSettings({ data, refresh, open, askTurnOff }: AppSettingsProp
         />
         <Row title="Настройки батареи" chevron onClick={bridge.openBattery} data-testid="open-battery" />
         <Row title="Сведения о приложении" chevron onClick={bridge.openAppDetails} data-testid="open-details" />
-        <ul className="flex flex-col gap-2 border-t border-hairline px-4 py-3 text-secondary text-muted">
-          {TIPS.map((tip) => (
-            <li key={tip}>{tip}</li>
-          ))}
-        </ul>
+        <Row
+          title="Советы"
+          leading={<Lightbulb aria-hidden className="h-6 w-6 shrink-0 text-accent" />}
+          trailing={<TipsChevron aria-hidden className="h-6 w-6 text-muted" />}
+          onClick={() => setTips(!tips)}
+          aria-expanded={tips}
+          data-testid="tips"
+          below={
+            tips && (
+              <ul className="flex flex-col gap-2 px-4 pb-3 text-secondary text-muted">
+                {TIPS.map((tip) => (
+                  <li key={tip}>{tip}</li>
+                ))}
+              </ul>
+            )
+          }
+        />
       </Section>
 
       <Section title="Выключение">

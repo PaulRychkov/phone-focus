@@ -59,7 +59,7 @@ export function Row({
   )
   const frame = `flex w-full items-start gap-3 px-4 text-left ${size} ${press}`
   return (
-    <div role="listitem" className="border-t border-hairline first:border-t-0" {...own}>
+    <div role="listitem" className="divided" {...own}>
       {onClick ? (
         <button type="button" onClick={onClick} className={frame} {...frameOwn} {...rest}>
           {body}

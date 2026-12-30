@@ -133,7 +133,8 @@ const TRIGGERS: Record<string, string> = {
 
 function localize(detail: string): string {
   return detail
-    .replace(/(\d{2})\.(\d{2}) (\d{2}:\d{2})/g, (_, day: string, month: string, time: string) => `${Number(day)} ${MONTHS[Number(month) - 1]}, ${time}`)
+    .replace(/с (\d{2}\.\d{2}) (\d{2}:\d{2}) по \1 (\d{2}:\d{2})/g, 'с $1 $2 по $3')
+    .replace(/(\d{2})\.(\d{2}) (\d{2}:\d{2})/g, (_, day: string, month: string, time: string) => `${Number(day)} ${MONTHS[Number(month) - 1]} в ${time}`)
     .replace(/\((\d{2})\.(\d{2})\)/g, (_, day: string, month: string) => `(${Number(day)} ${MONTHS[Number(month) - 1]})`)
     .replace(/\((alarm|watchdog|service|restart|media|manual|notification|stopping|stopped|send|neighbour|widget)\)/g, (_, trigger: string) => `(${TRIGGERS[trigger]})`)
     .replace(/(\d)\.(\d)/g, '$1,$2')

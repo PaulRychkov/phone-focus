@@ -196,7 +196,7 @@ object HealthSync {
         if (latest > prefs.getLong(BAND_WRITTEN, 0L)) prefs.edit().putLong(BAND_WRITTEN, latest).apply()
     }
 
-    private fun moment(ms: Long): String = SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(ms))
+    private fun moment(ms: Long): String = SimpleDateFormat("dd.MM HH:mm", Locale("ru")).format(Date(ms))
 
     private fun bodyPermission(granted: Set<String>): Checks.Check {
         val missing = body.filter { it.permission !in granted }
@@ -250,7 +250,7 @@ object HealthSync {
         }
 
     private fun span(seen: JSONObject, kind: String): String {
-        val locale = Locale.getDefault()
+        val locale = Locale("ru")
         val start = SimpleDateFormat("dd.MM HH:mm", locale).format(Date(seen.optLong("${kind}_start")))
         return start + "–" + SimpleDateFormat("HH:mm", locale).format(Date(seen.optLong("${kind}_end")))
     }
@@ -261,8 +261,8 @@ object HealthSync {
 
     private fun latest(figures: Map<HealthReader.Measure<*>, List<HealthReader.Figure>>): String =
         figures.mapNotNull { (m, found) -> found.maxByOrNull { it.time }?.let { m to it } }.joinToString(", ") { (m, f) ->
-            val value = String.format(Locale.getDefault(), "%.1f", f.value).removeSuffix(",0").removeSuffix(".0")
-            "${m.title} $value ${m.unit} (${SimpleDateFormat("dd.MM", Locale.getDefault()).format(Date(f.time.toEpochMilli()))})"
+            val value = String.format(Locale("ru"), "%.1f", f.value).removeSuffix(",0").removeSuffix(".0")
+            "${m.title} $value ${m.unit} (${SimpleDateFormat("dd.MM", Locale("ru")).format(Date(f.time.toEpochMilli()))})"
         }
 
     private fun remember(context: Context, found: HealthReader.Found) {

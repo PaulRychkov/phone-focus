@@ -73,20 +73,19 @@ func (j judge) stops() []stop {
 	killed := stop{at: f.StoppedAt, hint: settingsHint}
 	what := "телефон остановил Focus"
 	if f.StoppedCleanup {
-		what = "телефон остановил Focus, похоже, при очистке недавних приложений"
+		what = "телефон остановил Focus при очистке недавних приложений"
 		killed.cause = CauseCleanup
 		if f.LockedAt < f.StoppedAt {
 			killed.hint = cleanupHint
 		}
 	}
-	until := ", пока Focus не запустили снова"
+	killed.text = fmt.Sprintf("%s %s, и сбор прекратился", j.moment(f.StoppedAt), what)
 	if f.StoppedUntil > f.StoppedAt && j.moment(f.StoppedUntil) != j.moment(f.StoppedAt) {
-		until = fmt.Sprintf(" до %s, пока Focus не запустили снова", j.moment(f.StoppedUntil))
+		killed.text = fmt.Sprintf("с %s по %s сбор не шёл: %s", j.moment(f.StoppedAt), j.moment(f.StoppedUntil), what)
 	}
-	killed.text = fmt.Sprintf("%s %s, сбор стоял%s", j.moment(f.StoppedAt), what, until)
 	return []stop{
 		killed,
-		{at: f.FrozenAt, hint: settingsHint, text: fmt.Sprintf("с %s до %s телефон не давал Focus работать в фоне, сбор стоял", j.moment(f.FrozenAt), j.moment(f.FrozenUntil))},
+		{at: f.FrozenAt, hint: settingsHint, text: fmt.Sprintf("с %s по %s сбор не шёл: телефон не давал Focus работать в фоне", j.moment(f.FrozenAt), j.moment(f.FrozenUntil))},
 	}
 }
 

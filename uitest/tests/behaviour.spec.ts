@@ -43,7 +43,7 @@ test('leaving the app never asks anything and never turns it off', async ({ page
 test('pages stack: back from the page opened from another page returns to it', async ({ page }) => {
   await launch(page, 'deliveryError')
   await visit(page, 'permissions')
-  await page.getByTestId('check-server').getByRole('button', { name: 'Открыть доставку' }).click()
+  await page.getByTestId('check-server').getByRole('button', { name: 'Проверить отправку' }).click()
   await expect(page.getByRole('region', { name: 'Доставка' })).toBeVisible()
   await page.getByTestId('back').last().click()
   await expect(page.getByRole('region', { name: 'Доставка' })).toHaveCount(0)
@@ -112,7 +112,7 @@ test('a phone core that stops answering never freezes the page', async ({ page }
   await installBridge(page, healthy())
   await page.goto('/')
   await page.clock.runFor(100)
-  await expect(page.getByTestId('status')).toHaveText('Всё работает')
+  await expect(page.getByTestId('status')).toHaveText('Focus работает')
   await slowBridge(page, { silent: true, cycleMs: 600_000 })
 
   await page.getByTestId('measure-now').click()
@@ -120,7 +120,7 @@ test('a phone core that stops answering never freezes the page', async ({ page }
   await page.evaluate(() => (window as unknown as { refresh: () => void }).refresh())
   await page.clock.runFor(15_100)
   await expect(page.getByTestId('no-answer')).toBeVisible()
-  await expect(page.getByTestId('status')).toHaveText('Всё работает')
+  await expect(page.getByTestId('status')).toHaveText('Focus работает')
   await page.clock.runFor(90_000)
   await expect(page.getByTestId('measure-now')).toBeEnabled()
 

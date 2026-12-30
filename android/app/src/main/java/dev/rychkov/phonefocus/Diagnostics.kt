@@ -122,5 +122,5 @@ object Diagnostics {
         }
     }
 
-    private fun moment(ms: Long): String = SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(ms))
+    private fun moment(ms: Long): String = SimpleDateFormat("dd.MM HH:mm", Locale("ru")).format(Date(ms))
 }

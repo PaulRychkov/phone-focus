@@ -37,3 +37,9 @@
     outline-offset: 2px;
   }
 }
+
+@layer components {
+  .divided {
+    @apply relative before:absolute before:inset-x-4 before:top-0 before:h-px before:bg-hairline first:before:hidden;
+  }
+}

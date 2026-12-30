@@ -270,5 +270,5 @@ object Exits {
         else -> "причина $code"
     }
 
-    private fun moment(ms: Long): String = SimpleDateFormat("dd.MM HH:mm:ss", Locale.getDefault()).format(Date(ms))
+    private fun moment(ms: Long): String = SimpleDateFormat("dd.MM HH:mm:ss", Locale("ru")).format(Date(ms))
 }

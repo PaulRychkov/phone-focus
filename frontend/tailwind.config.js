@@ -53,6 +53,7 @@ export default {
     borderColor: ({ theme }) => ({ ...theme('colors'), DEFAULT: palette.hairline }),
     boxShadow: {
       none: 'none',
+      card: '0 1px 2px rgba(30, 41, 59, 0.08), 0 1px 4px rgba(30, 41, 59, 0.06)',
       floating: '0 1px 2px rgba(30, 41, 59, 0.06), 0 8px 24px rgba(30, 41, 59, 0.12)',
     },
     transitionDuration: { DEFAULT: '150ms', press: '100ms', fade: '150ms', expand: '200ms', sheet: '300ms' },

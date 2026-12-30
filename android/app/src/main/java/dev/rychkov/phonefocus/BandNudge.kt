@@ -36,7 +36,7 @@ object BandNudge {
                 NotificationChannel(CHANNEL, context.getString(R.string.band_channel_name), NotificationManager.IMPORTANCE_DEFAULT)
             )
         }
-        val since = SimpleDateFormat("d MMMM, HH:mm", Locale.getDefault()).format(Date(HealthSync.bandWrittenAt(context)))
+        val since = SimpleDateFormat("d MMMM в HH:mm", Locale("ru")).format(Date(HealthSync.bandWrittenAt(context)))
         val text = context.getString(R.string.band_nudge_text, since)
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(context, CHANNEL)

@@ -40,7 +40,7 @@ func TestSteadyVerdict(t *testing.T) {
 			name: "an update and opened settings do not erase a stop", facts: installed,
 			state: StateMissing,
 			says: []string{
-				"прерывалась: 22.12 19:20 телефон остановил Focus, сбор стоял до 23.12 14:30, пока Focus не запустили снова",
+				"прерывалась: с 22.12 19:20 по 23.12 14:30 сбор не шёл: телефон остановил Focus",
 				"Проверь: Настройки → Приложения → Focus",
 				"Пункт закроется, когда Focus переживёт смахивание из недавних",
 			},
@@ -70,7 +70,7 @@ func TestSteadyVerdict(t *testing.T) {
 				f.FrozenAt, f.FrozenUntil = at(23, 16, 0, 0), at(23, 16, 40, 0)
 				f.SteadyFrom, f.Now = at(23, 16, 40, 0), at(23, 16, 41, 0)
 			}),
-			state: StateMissing, says: []string{"прерывалась: с 23.12 16:00 до 23.12 16:40 телефон не давал Focus работать в фоне"},
+			state: StateMissing, says: []string{"прерывалась: с 23.12 16:00 по 23.12 16:40 сбор не шёл: телефон не давал Focus работать в фоне"},
 		},
 		{
 			name:  "six hours without any stop are enough",
@@ -149,7 +149,7 @@ func TestStopByCleanup(t *testing.T) {
 	}
 	got := Judge(facts, phoneZone).Steady
 	check(t, got, StateMissing, false,
-		[]string{"23.12 19:20 телефон остановил Focus, похоже, при очистке недавних приложений, сбор стоял до 24.12 07:59", "Закрепи Focus замком"},
+		[]string{"с 23.12 19:20 по 24.12 07:59 сбор не шёл: телефон остановил Focus при очистке недавних приложений", "Закрепи Focus замком"},
 		[]string{"Автозапуск"})
 	if got.Cause != CauseCleanup {
 		t.Errorf("cause %q", got.Cause)

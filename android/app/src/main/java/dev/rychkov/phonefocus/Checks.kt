@@ -216,7 +216,7 @@ object Checks {
     }
 
     private fun time(ms: Long): String =
-        SimpleDateFormat("dd.MM HH:mm", Locale.getDefault()).format(Date(ms))
+        SimpleDateFormat("dd.MM HH:mm", Locale("ru")).format(Date(ms))
 
     fun noteChanges(context: Context, list: List<Check>): List<String> {
         val prefs = context.getSharedPreferences(SamplerService.PREFS, Context.MODE_PRIVATE)

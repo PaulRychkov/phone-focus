@@ -38,8 +38,7 @@ export function TurnOffDialog({ step, onChange }: TurnOffDialogProps) {
   return (
     <Dialog title="Выключить Focus?" onClose={keep} testId="turn-off-dialog">
       <p className="mt-3 text-body text-muted">
-        Сбор остановится, и бот перестанет видеть телефон, сон и тренировки, пока приложение не откроют снова.
-        Накопленное перед этим уйдёт боту.
+        Бот перестанет видеть телефон, сон и тренировки, пока ты снова не откроешь Focus. Накопленное уйдёт боту.
       </p>
       <div className="mt-6 flex flex-col gap-2">
         <Button variant="filled" full onClick={keep} data-testid="turn-off-cancel">

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { ArrowLeft } from 'lucide-react'
+import { ChevronLeft } from 'lucide-react'
 
 interface AppBarProps {
   title: string
@@ -8,7 +8,7 @@ interface AppBarProps {
 
 export function AppBar({ title, onBack }: AppBarProps) {
   return (
-    <header className="flex shrink-0 items-center gap-1 border-b border-hairline bg-surface pl-1 pr-4 pt-[env(safe-area-inset-top,0px)]">
+    <header className="flex shrink-0 items-center gap-1 border-b border-hairline bg-canvas pl-1 pr-4 pt-[env(safe-area-inset-top,0px)]">
       {onBack ? (
         <button
           type="button"
@@ -17,7 +17,7 @@ export function AppBar({ title, onBack }: AppBarProps) {
           onClick={onBack}
           className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-ink active:bg-tint-pressed"
         >
-          <ArrowLeft aria-hidden className="h-6 w-6" />
+          <ChevronLeft aria-hidden className="h-6 w-6" />
         </button>
       ) : (
         <span className="w-2 shrink-0" />
